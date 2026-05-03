@@ -16,7 +16,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, BarChart3, BookOpen, OctagonAlert } from "lucide-react";
+import { AlertTriangle, BarChart3, OctagonAlert } from "lucide-react";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import { useFeedback } from "../../hooks/useFeedback";
 import {
@@ -34,15 +34,12 @@ import { useContextTokenCount } from "./useContextTokenCount";
 interface SimpleChatPanelProps {
   auPath: string;
   fandomPath?: string;
-  /** 父级路由层提供"切回 Writer 阅读视图"的回调（D1 任务对应 onSwitchToChat 的反向）。 */
-  onSwitchToWriter?: () => void;
   className?: string;
 }
 
 export function SimpleChatPanel({
   auPath,
   fandomPath,
-  onSwitchToWriter,
   className = "",
 }: SimpleChatPanelProps) {
   const { t } = useTranslation();
@@ -333,31 +330,19 @@ export function SimpleChatPanel({
 
   return (
     <div className={`flex h-full min-h-0 flex-col bg-background ${className}`}>
-      <header className="flex items-center justify-between gap-3 border-b border-rule bg-surface px-4 py-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
-          <span className="inline-flex items-baseline gap-1 font-mono text-[9px] uppercase tracking-[0.08em] text-ink-muted">
-            <span>{t("simple.header.chaptersLabel", { defaultValue: "Chapters" })}</span>
-            <strong className="font-display text-[12px] font-semibold not-italic tracking-normal text-accent">
-              {chapterCount}
-            </strong>
-            <span className="text-ink-faint">·</span>
-            <span>{t("simple.header.nextLabel", { defaultValue: "Next" })}</span>
-            <strong className="font-display text-[12px] font-semibold not-italic tracking-normal text-accent">
-              {pendingChapterNum ?? 1}
-            </strong>
-          </span>
-          {tokenBadge}
-        </div>
-        {onSwitchToWriter ? (
-          <button
-            type="button"
-            onClick={onSwitchToWriter}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-sm border border-rule bg-surface px-3 py-1.5 font-sans text-[11px] font-medium uppercase tracking-[0.08em] text-ink-muted transition-colors hover:border-gold-bright/60 hover:text-text"
-          >
-            <BookOpen size={12} />
-            {t("simple.header.openWriter", { defaultValue: "Reading View" })}
-          </button>
-        ) : null}
+      <header className="flex items-center gap-x-3 gap-y-2 flex-wrap border-b border-rule bg-surface px-4 py-3">
+        <span className="inline-flex items-baseline gap-1 font-mono text-[9px] uppercase tracking-[0.08em] text-ink-muted">
+          <span>{t("simple.header.chaptersLabel", { defaultValue: "Chapters" })}</span>
+          <strong className="font-display text-[12px] font-semibold not-italic tracking-normal text-accent">
+            {chapterCount}
+          </strong>
+          <span className="text-ink-faint">·</span>
+          <span>{t("simple.header.nextLabel", { defaultValue: "Next" })}</span>
+          <strong className="font-display text-[12px] font-semibold not-italic tracking-normal text-accent">
+            {pendingChapterNum ?? 1}
+          </strong>
+        </span>
+        {tokenBadge}
       </header>
 
       <div className="min-h-0 flex-1 overflow-hidden">

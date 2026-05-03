@@ -16,6 +16,7 @@ import { FactsLayout } from '../facts/FactsLayout';
 import { AuLoreLayout } from '../library/AuLoreLayout';
 import { AuSettingsLayout } from '../settings/AuSettingsLayout';
 import { SimpleChatPanel } from '../simple/SimpleChatPanel';
+import { SimpleReadingView } from '../simple/SimpleReadingView';
 import { SIMPLE_FEATURES } from '@ficforge/engine';
 import { AnimatePresence, motion } from 'framer-motion';
 import { rebuildIndex } from '../../api/engine-client';
@@ -405,18 +406,19 @@ function AuWorkspaceLayoutInner({ activeTab, auPath, onNavigate }: Props) {
             transition={{ duration: 0.18, ease: "easeOut" }}
             className="flex-1 flex w-full h-full overflow-hidden"
           >
-            {activeTab === 'chat' && <SimpleChatPanel auPath={auPath} onSwitchToWriter={() => onNavigate('writer', auPath)} />}
+            {activeTab === 'chat' && <SimpleChatPanel auPath={auPath} />}
             {activeTab === 'writer' && (
-              <WriterLayout
-                auPath={auPath}
-                onNavigate={onNavigate}
-                viewChapter={viewingChapter}
-                onClearViewChapter={() => setViewingChapter(null)}
-                onChaptersChanged={refreshChapters}
-                {...(SIMPLE_FEATURES.simpleAssembler
-                  ? { onSwitchToChat: () => onNavigate('chat', auPath) }
-                  : {})}
-              />
+              SIMPLE_FEATURES.simpleAssembler ? (
+                <SimpleReadingView auPath={auPath} />
+              ) : (
+                <WriterLayout
+                  auPath={auPath}
+                  onNavigate={onNavigate}
+                  viewChapter={viewingChapter}
+                  onClearViewChapter={() => setViewingChapter(null)}
+                  onChaptersChanged={refreshChapters}
+                />
+              )
             )}
             {activeTab === 'facts' && <FactsLayout auPath={auPath} />}
             {activeTab === 'au_lore' && <AuLoreLayout auPath={auPath} />}

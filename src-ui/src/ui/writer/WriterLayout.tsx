@@ -39,11 +39,9 @@ type WriterLayoutProps = {
   viewChapter?: number | null;
   onClearViewChapter?: () => void;
   onChaptersChanged?: () => void;
-  /** FicForge Lite: 提供时，header 显示一个"切换到对话面板"按钮，调用即返回简版默认视图。父级负责实际路由（C1 任务）。 */
-  onSwitchToChat?: () => void;
 };
 
-export const WriterLayout = ({ auPath, onNavigate, viewChapter, onClearViewChapter, onChaptersChanged, onSwitchToChat }: WriterLayoutProps) => {
+export const WriterLayout = ({ auPath, onNavigate, viewChapter, onClearViewChapter, onChaptersChanged }: WriterLayoutProps) => {
   const { t, i18n } = useTranslation();
   const { showError, showSuccess, showToast } = useFeedback();
   const isMobile = useMediaQuery('(max-width: 768px)');
@@ -274,13 +272,6 @@ export const WriterLayout = ({ auPath, onNavigate, viewChapter, onClearViewChapt
             actions={<><Button tone="neutral" fill="plain" size="sm" className="h-11 text-xs md:h-6" onClick={() => chrome.openDirty(dirtyChapterNum)}>{t('dirty.goResolve')}</Button><Button tone="neutral" fill="plain" size="sm" className="h-11 text-xs text-text/50 md:h-6" onClick={chrome.dismissDirtyBanner}>{t('dirty.dismissBanner')}</Button></>}
           />
         )}
-        {onSwitchToChat ? (
-          <div className="flex items-center justify-end gap-2 border-b border-black/10 bg-background px-4 py-2 dark:border-white/10">
-            <Button tone="accent" fill="solid" size="sm" onClick={onSwitchToChat}>
-              💬 {t('simple.openChatPanel', { defaultValue: '切换到对话面板' })}
-            </Button>
-          </div>
-        ) : null}
         <WriterHeader {...headerProps} />
         <div className={mode === 'write' ? 'flex flex-1 flex-col min-h-0' : 'hidden'}>
           <div className="flex flex-1 justify-center overflow-y-auto w-full pb-16 md:pb-12">

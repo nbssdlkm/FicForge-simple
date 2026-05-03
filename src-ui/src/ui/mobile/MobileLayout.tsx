@@ -10,6 +10,7 @@ import { useTranslation } from "../../i18n/useAppTranslation";
 import { ThemeToggle } from "../shared/ThemeToggle";
 import { WriterLayout } from "../writer/WriterLayout";
 import { SimpleChatPanel } from "../simple/SimpleChatPanel";
+import { SimpleReadingView } from "../simple/SimpleReadingView";
 import { getAuLandingPage } from "../simple/landing";
 import { BottomNavBar, type MobileWorkspaceTab } from "./BottomNavBar";
 import { MobileChapterList } from "./MobileChapterList";
@@ -144,23 +145,21 @@ export function MobileLayout({
         ) : null}
 
         {activeTab === "writer" ? (
-          <WriterLayout
-            auPath={auPath}
-            onNavigate={(page) => onNavigate(page, auPath)}
-            viewChapter={selectedChapter}
-            onClearViewChapter={onClearViewChapter}
-            onChaptersChanged={onChaptersChanged}
-            {...(SIMPLE_FEATURES.simpleAssembler
-              ? { onSwitchToChat: () => onNavigate("chat", auPath) }
-              : {})}
-          />
+          SIMPLE_FEATURES.simpleAssembler ? (
+            <SimpleReadingView auPath={auPath} />
+          ) : (
+            <WriterLayout
+              auPath={auPath}
+              onNavigate={(page) => onNavigate(page, auPath)}
+              viewChapter={selectedChapter}
+              onClearViewChapter={onClearViewChapter}
+              onChaptersChanged={onChaptersChanged}
+            />
+          )
         ) : null}
 
         {activeTab === "chat" ? (
-          <SimpleChatPanel
-            auPath={auPath}
-            onSwitchToWriter={() => onNavigate("writer", auPath)}
-          />
+          <SimpleChatPanel auPath={auPath} />
         ) : null}
 
         {activeTab === "settings" ? (
