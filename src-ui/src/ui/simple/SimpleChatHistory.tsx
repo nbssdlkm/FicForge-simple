@@ -91,11 +91,6 @@ export function SimpleChatHistory({
               {t("simple.history.emptySubtitle", { defaultValue: "跟 AI 对话开始写文" })}
             </p>
           </div>
-          <p className="max-w-md font-serif text-sm leading-relaxed text-text/75">
-            {t("simple.history.emptyDesc", {
-              defaultValue: "简版默认把所有设定 + 已写章节全塞给 LLM。直接说要写什么、查什么、改什么 —— AI 自动决定走流式生成、拉章节预览，还是改设定。",
-            })}
-          </p>
           <div className="grid w-full max-w-md grid-cols-1 gap-2 text-left">
             <ExampleHint
               icon={PenSquare}
@@ -118,11 +113,6 @@ export function SimpleChatHistory({
               label={t("simple.history.example4", { defaultValue: "把 Alice 的发色改成银色" })}
             />
           </div>
-          <p className="font-serif text-xs italic text-ink-faint">
-            {t("simple.history.emptyFootnote", {
-              defaultValue: "AI 会先问明意图再动手；所有设定改动都要你点确认才会落盘。",
-            })}
-          </p>
         </div>
       </div>
     );

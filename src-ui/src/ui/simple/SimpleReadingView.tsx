@@ -48,6 +48,7 @@ export function SimpleReadingView({ auPath, className = "" }: SimpleReadingViewP
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const [typePanelOpen, setTypePanelOpen] = useState(false);
   const [fontSizeStr, setFontSizeKV] = useKV("ficforge.fontSize", "18");
   const [lineHeightStr, setLineHeightKV] = useKV("ficforge.lineHeight", "1.8");
   const fontSize = parseInt(fontSizeStr, 10) || 18;
@@ -65,6 +66,7 @@ export function SimpleReadingView({ auPath, className = "" }: SimpleReadingViewP
     setSelectedNum(null);
     setContent(null);
     setEditing(false);
+    setTypePanelOpen(false);
     listChapters(auPath)
       .then((rows) => {
         if (!mountedRef.current) return;
@@ -130,39 +132,6 @@ export function SimpleReadingView({ auPath, className = "" }: SimpleReadingViewP
     }
   }, [auPath, draft, selectedNum, showError, showSuccess, t]);
 
-  const fontSlider = (
-    <label className="flex flex-col gap-1.5">
-      <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-gold-bright">
-        {t("simple.reader.fontSize", { defaultValue: "Font Size" })}
-        <span className="ml-2 font-display text-[11px] font-semibold not-italic tracking-normal text-accent">
-          {fontSize}px
-        </span>
-      </span>
-      <input
-        type="range" min={14} max={28} step={1}
-        value={fontSize}
-        onChange={(e) => setFontSizeKV(e.target.value)}
-        className="w-full accent-accent"
-      />
-    </label>
-  );
-  const lineSlider = (
-    <label className="flex flex-col gap-1.5">
-      <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-gold-bright">
-        {t("simple.reader.lineHeight", { defaultValue: "Line Height" })}
-        <span className="ml-2 font-display text-[11px] font-semibold not-italic tracking-normal text-accent">
-          {lineHeight.toFixed(1)}
-        </span>
-      </span>
-      <input
-        type="range" min={1.4} max={2.4} step={0.1}
-        value={lineHeight}
-        onChange={(e) => setLineHeightKV(e.target.value)}
-        className="w-full accent-accent"
-      />
-    </label>
-  );
-
   return (
     <div className={`flex h-full min-h-0 w-full bg-background ${className}`}>
       {/* 章节列表侧栏（desktop only；mobile 走 BottomNavBar 章节 tab） */}
@@ -209,10 +178,6 @@ export function SimpleReadingView({ auPath, className = "" }: SimpleReadingViewP
             })
           )}
         </div>
-        <div className="flex flex-col gap-3 border-t border-rule px-4 py-3">
-          {fontSlider}
-          {lineSlider}
-        </div>
       </aside>
 
       {/* 主区：标题 + 正文 + 编辑 */}
@@ -239,7 +204,52 @@ export function SimpleReadingView({ auPath, className = "" }: SimpleReadingViewP
               )}
             </>
           ) : null}
+          <button
+            type="button"
+            onClick={() => setTypePanelOpen((v) => !v)}
+            className={`ml-auto inline-flex h-8 w-8 items-center justify-center rounded-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gold-bright ${
+              typePanelOpen
+                ? "bg-accent/8 text-accent"
+                : "text-ink-muted hover:bg-rule-soft hover:text-text"
+            }`}
+            aria-label={t("simple.reader.toggleTypePanel", { defaultValue: "调节字号与行距" })}
+            aria-pressed={typePanelOpen}
+          >
+            <Type size={14} />
+          </button>
         </header>
+        {typePanelOpen && (
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-rule bg-surface/40 px-4 py-3">
+            <label className="flex flex-1 min-w-[180px] flex-col gap-1.5">
+              <span className="flex items-baseline justify-between font-mono text-[9px] uppercase tracking-[0.18em] text-gold-bright">
+                <span>{t("simple.reader.fontSize", { defaultValue: "Font Size" })}</span>
+                <span className="font-display text-[12px] font-semibold not-italic tracking-normal text-accent">
+                  {fontSize}px
+                </span>
+              </span>
+              <input
+                type="range" min={14} max={28} step={1}
+                value={fontSize}
+                onChange={(e) => setFontSizeKV(e.target.value)}
+                className="w-full accent-accent h-1.5"
+              />
+            </label>
+            <label className="flex flex-1 min-w-[180px] flex-col gap-1.5">
+              <span className="flex items-baseline justify-between font-mono text-[9px] uppercase tracking-[0.18em] text-gold-bright">
+                <span>{t("simple.reader.lineHeight", { defaultValue: "Line Height" })}</span>
+                <span className="font-display text-[12px] font-semibold not-italic tracking-normal text-accent">
+                  {lineHeight.toFixed(1)}
+                </span>
+              </span>
+              <input
+                type="range" min={1.4} max={2.4} step={0.1}
+                value={lineHeight}
+                onChange={(e) => setLineHeightKV(e.target.value)}
+                className="w-full accent-accent h-1.5"
+              />
+            </label>
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto">
           <div className="mx-auto max-w-[680px] px-6 py-8 md:px-10 md:py-12">
@@ -322,22 +332,6 @@ export function SimpleReadingView({ auPath, className = "" }: SimpleReadingViewP
           </div>
         </div>
 
-        {/* mobile 字号控件（侧栏 hidden md+ 时显示） */}
-        <div className="flex items-center gap-3 border-t border-rule bg-surface/40 px-4 py-2 md:hidden">
-          <Type size={14} className="text-ink-muted" />
-          <span className="flex-1">
-            <input
-              type="range" min={14} max={28} step={1}
-              value={fontSize}
-              onChange={(e) => setFontSizeKV(e.target.value)}
-              className="w-full accent-accent"
-              aria-label={t("simple.reader.fontSize", { defaultValue: "Font Size" })}
-            />
-          </span>
-          <span className="font-display text-[11px] font-semibold not-italic text-accent">
-            {fontSize}px
-          </span>
-        </div>
       </main>
     </div>
   );

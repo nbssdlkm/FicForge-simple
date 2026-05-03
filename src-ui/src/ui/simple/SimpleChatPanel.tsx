@@ -16,15 +16,22 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, BarChart3, OctagonAlert } from "lucide-react";
+import { AlertTriangle, BarChart3, OctagonAlert, Settings } from "lucide-react";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import { useFeedback } from "../../hooks/useFeedback";
+import { useKV } from "../../hooks/useKV";
 import {
   confirmChapter,
   getState,
+  getWriterProjectContext,
+  getWriterSessionConfig,
   SIMPLE_TOOL_SHOW_CHAPTER,
   SIMPLE_TOOL_SHOW_SETTING,
+  type WriterProjectContext,
+  type WriterSessionConfig,
 } from "../../api/engine-client";
+import { useSessionParams } from "../writer/useSessionParams";
+import { SimpleSettingsDrawer } from "./SimpleSettingsDrawer";
 import { SimpleChatHistory } from "./SimpleChatHistory";
 import { SimpleChatInput } from "./SimpleChatInput";
 import { useSimpleChat } from "./useSimpleChat";
@@ -51,13 +58,39 @@ export function SimpleChatPanel({
   const [pendingChapterNum, setPendingChapterNum] = useState<number | null>(null);
   const [acceptingDraftId, setAcceptingDraftId] = useState<string | null>(null);
   const [chapterCount, setChapterCount] = useState(0);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [projectInfo, setProjectInfo] = useState<WriterProjectContext | null>(null);
+  const [settingsInfo, setSettingsInfo] = useState<WriterSessionConfig | null>(null);
+
+  const [fontSizeStr, setFontSizeKV] = useKV("ficforge.fontSize", "18");
+  const [lineHeightStr, setLineHeightKV] = useKV("ficforge.lineHeight", "1.8");
+  const fontSize = parseInt(fontSizeStr, 10) || 18;
+  const lineHeight = parseFloat(lineHeightStr) || 1.8;
 
   useEffect(() => {
     setInputText("");
     setPendingChapterNum(null);
     setAcceptingDraftId(null);
     setChapterCount(0);
+    setDrawerOpen(false);
+    setProjectInfo(null);
+    setSettingsInfo(null);
   }, [auPath]);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      getWriterProjectContext(auPath).catch(() => null),
+      getWriterSessionConfig().catch(() => null),
+    ]).then(([proj, settings]) => {
+      if (cancelled) return;
+      setProjectInfo(proj);
+      setSettingsInfo(settings);
+    });
+    return () => { cancelled = true; };
+  }, [auPath]);
+
+  const sessionParams = useSessionParams(auPath, projectInfo, settingsInfo, showSuccess, showError);
 
   const refreshChapterContext = useCallback(async () => {
     try {
@@ -96,6 +129,8 @@ export function SimpleChatPanel({
           au_path: auPath,
           chapter_num: chapterNum,
           user_input: userInput,
+          session_llm: sessionParams.sessionLlmPayload,
+          session_params: { temperature: sessionParams.sessionTemp, top_p: sessionParams.sessionTopP },
         },
         {
           onToken: (chunk) => {
@@ -166,7 +201,7 @@ export function SimpleChatPanel({
         },
       );
     },
-    [auPath, chat, dispatch, pendingChapterNum, t],
+    [auPath, chat, dispatch, pendingChapterNum, t, sessionParams.sessionLlmPayload, sessionParams.sessionTemp, sessionParams.sessionTopP],
   );
 
   const handleSend = useCallback(() => {
@@ -343,6 +378,14 @@ export function SimpleChatPanel({
           </strong>
         </span>
         {tokenBadge}
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(true)}
+          className="ml-auto inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted transition-colors hover:bg-rule-soft hover:text-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gold-bright"
+          aria-label={t("simple.settings.openLabel", { defaultValue: "打开续写设置" })}
+        >
+          <Settings size={14} />
+        </button>
       </header>
 
       <div className="min-h-0 flex-1 overflow-hidden">
@@ -369,6 +412,23 @@ export function SimpleChatPanel({
         isStreaming={dispatch.isStreaming}
         onCancelStreaming={handleCancel}
         busy={globalBusy}
+      />
+      <SimpleSettingsDrawer
+        isOpen={drawerOpen}
+        isLoading={projectInfo === null && settingsInfo === null}
+        onClose={() => setDrawerOpen(false)}
+        model={sessionParams.sessionModel}
+        onModelChange={sessionParams.setSessionModel}
+        temperature={sessionParams.sessionTemp}
+        onTemperatureChange={sessionParams.setSessionTemp}
+        topP={sessionParams.sessionTopP}
+        onTopPChange={sessionParams.setSessionTopP}
+        onSaveGlobal={sessionParams.handleSaveGlobalParams}
+        onSaveAu={sessionParams.handleSaveAuParams}
+        fontSize={fontSize}
+        onFontSizeChange={(v) => setFontSizeKV(String(v))}
+        lineHeight={lineHeight}
+        onLineHeightChange={(v) => setLineHeightKV(String(v))}
       />
     </div>
   );
