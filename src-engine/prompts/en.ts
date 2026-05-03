@@ -273,6 +273,10 @@ const en: PromptModule = {
 
   // === AI chapter title generation ===
   CHAPTER_TITLE_PROMPT: "Give a short title (no more than 6 words) for the following fiction chapter. Return only the title text, no explanation or punctuation:\n\n{content}",
+
+  // === FicForge Lite: simple_assembler ===
+  SIMPLE_SECTION_CONFIRMED_CHAPTERS: "## Confirmed Chapters",
+  SIMPLE_CHAPTER_HEADER: "### Chapter {num}{title_suffix}",
 };
 
 export default en;

@@ -56,8 +56,9 @@ describe("Prompt templates", () => {
     expect(en.SYSTEM_NOVELIST).toBe("You are a professional fiction writer.");
   });
 
-  it("total key count is 55", () => {
-    expect(REQUIRED_KEYS.length).toBe(55);
+  it("total key count is 57", () => {
+    // FicForge Lite: +2 keys for simple_assembler (SIMPLE_SECTION_CONFIRMED_CHAPTERS, SIMPLE_CHAPTER_HEADER)
+    expect(REQUIRED_KEYS.length).toBe(57);
   });
 
   // Critical prompt snapshots — prevent accidental content drift

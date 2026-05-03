@@ -8,7 +8,18 @@
  * budget competition under pressure, and RAG discard under tight budget.
  */
 
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
+
+// FicForge Lite: semantic 测试断言 P0-P5 layer 顺序，必须强制 simpleAssembler=false。
+vi.mock("../../config/simple_features.js", () => ({
+  SIMPLE_FEATURES: {
+    simpleAssembler: false,
+    disableRAG: false,
+    disableFactsExtraction: false,
+    disableChapterSummary: false,
+  },
+}));
+
 import { assemble_context } from "../context_assembler.js";
 import { createProject, createLLMConfig, createWritingStyle, createCastRegistry } from "../../domain/project.js";
 import { createState } from "../../domain/state.js";

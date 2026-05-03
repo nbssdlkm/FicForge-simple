@@ -1,4 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
+
+// FicForge Lite: 这套 budget 测试断言 P0-P5 完整模式的 budget 公式（D-0039）。
+// 简版默认 simpleAssembler=true 走全塞分支，没有 budget 切分，会让所有断言失效。
+vi.mock("../../config/simple_features.js", () => ({
+  SIMPLE_FEATURES: {
+    simpleAssembler: false,
+    disableRAG: false,
+    disableFactsExtraction: false,
+    disableChapterSummary: false,
+  },
+}));
+
 import { assemble_context } from "../context_assembler.js";
 import { createProject, createLLMConfig } from "../../domain/project.js";
 import { createState } from "../../domain/state.js";

@@ -3,6 +3,10 @@
 
 /** @ficforge/engine — 统一导出。 */
 
+// FicForge Lite feature flags (粮坊·简 fork)
+export type { SimpleFeatures } from "./config/simple_features.js";
+export { SIMPLE_FEATURES } from "./config/simple_features.js";
+
 // Domain
 export * from "./domain/index.js";
 

@@ -8,6 +8,7 @@
  * 收集顺序 P1→P3→P2→P4→P5，reversed 后 P5→P4→P2→P3→P1。
  */
 
+import { SIMPLE_FEATURES } from "../config/simple_features.js";
 import type { BudgetReport } from "../domain/budget_report.js";
 import { createBudgetReport } from "../domain/budget_report.js";
 import type { ContextSummary } from "../domain/context_summary.js";
@@ -407,6 +408,15 @@ export async function assemble_context(
   worldbuilding_files: Record<string, string> | null = null,
   language = "zh",
 ): Promise<AssembleContextResult> {
+  if (SIMPLE_FEATURES.simpleAssembler) {
+    return assemble_context_simple(
+      project, state, user_input,
+      chapter_repo, au_id,
+      character_files, worldbuilding_files,
+      language,
+    );
+  }
+
   await ensureTokenizer();
   const llm = project.llm;
   const report = createBudgetReport();
@@ -570,6 +580,147 @@ export async function assemble_context(
   const layers = [p1Text, p3Text, p2Text, p4Text, p5Text];
   const userParts = layers.reverse().filter(Boolean);
   const userContent = userParts.join("\n\n");
+
+  const messages: Message[] = [
+    { role: "system", content: systemPrompt },
+    { role: "user", content: userContent },
+  ];
+
+  return {
+    messages,
+    max_tokens: maxTokens,
+    budget_report: report,
+    context_summary: summary,
+  };
+}
+
+// ===========================================================================
+// FicForge Lite: assemble_context_simple — 全塞模式
+// ===========================================================================
+
+/**
+ * 简版组装：不做 P0-P5 预算切分，把全部 worldbuilding / characters / 已确认章节
+ * 直接拼成单个 user message。facts / RAG 在简版被禁用，调用方传入也会被忽略。
+ *
+ * 适用前提：模型 context window ≥ 几百 k（DeepSeek 1M / GPT-4o 128k 等）。
+ * 章节数 / 设定文件多到塞不下时，第一版让 LLM 自己报错（plan §九风险表"全塞 prompt 成本"）。
+ */
+export async function assemble_context_simple(
+  project: Project,
+  state: State,
+  user_input: string,
+  chapter_repo: ChapterRepository,
+  au_id: string,
+  character_files: Record<string, string> | null = null,
+  worldbuilding_files: Record<string, string> | null = null,
+  language = "zh",
+): Promise<AssembleContextResult> {
+  await ensureTokenizer();
+  const llm = project.llm;
+  const P = getPrompts(language as "zh" | "en");
+  const report = createBudgetReport();
+
+  const contextWindow = get_context_window(project);
+  report.context_window = contextWindow;
+
+  const systemPrompt = build_system_prompt(project, false, language);
+  const sysTc = _count(systemPrompt, llm);
+  const systemTokens = sysTc.count;
+  report.is_fallback_estimate = sysTc.is_estimate;
+  report.system_tokens = systemTokens;
+
+  // max_tokens — 跟完整模式同公式（D-0039），保留 OUTPUT_RESERVE_CEIL 截断告警。
+  const OUTPUT_RESERVE_CEIL = 15_000;
+  const modelName = llm?.model ?? "";
+  const chapterLength = project.chapter_length ?? 1500;
+  const chapterTokenCap = chapterLength ? chapterLength * 2 : Infinity;
+  const maxTokens = Math.min(
+    get_model_max_output(modelName),
+    Math.trunc(contextWindow * 0.40),
+    chapterTokenCap,
+    OUTPUT_RESERVE_CEIL,
+  );
+  if (chapterTokenCap !== Infinity && chapterTokenCap > OUTPUT_RESERVE_CEIL) {
+    console.warn(
+      `[assemble_context_simple] chapter_length=${chapterLength} 对应 ${chapterTokenCap} tokens 超过 OUTPUT_RESERVE_CEIL=${OUTPUT_RESERVE_CEIL}，maxTokens 被夹至 ${maxTokens}，章节可能被 LLM 截断`,
+    );
+  }
+  report.max_output_tokens = maxTokens;
+
+  const parts: string[] = [];
+  const wbInjected: string[] = [];
+  const charInjected: string[] = [];
+
+  // 世界观（按 key 字典序，跟完整模式一致便于 round-trip 比较）
+  if (worldbuilding_files) {
+    const wbEntries = Object.entries(worldbuilding_files).sort(([a], [b]) => a.localeCompare(b));
+    if (wbEntries.length > 0) {
+      const blocks = wbEntries.map(([name, content]) => {
+        wbInjected.push(name);
+        return `### ${name}\n${content}`;
+      });
+      parts.push(P.SECTION_WORLDBUILDING + "\n" + blocks.join("\n\n"));
+    }
+  }
+
+  // 角色
+  if (character_files) {
+    const charEntries = Object.entries(character_files).sort(([a], [b]) => a.localeCompare(b));
+    if (charEntries.length > 0) {
+      const blocks = charEntries.map(([name, content]) => {
+        charInjected.push(name);
+        return `### ${name}\n${content}`;
+      });
+      parts.push(P.SECTION_CHARACTERS + "\n" + blocks.join("\n\n"));
+    }
+  }
+
+  // 全部已确认章节
+  const chapters = await chapter_repo.list_main(au_id);
+  if (chapters.length > 0) {
+    const titlesMap = state.chapter_titles ?? {};
+    const sorted = [...chapters].sort((a, b) => a.chapter_num - b.chapter_num);
+    const blocks = sorted.map((ch) => {
+      const title = titlesMap[ch.chapter_num];
+      const titleSuffix = title ? ` ${title}` : "";
+      const header = P.SIMPLE_CHAPTER_HEADER
+        .replace("{num}", String(ch.chapter_num))
+        .replace("{title_suffix}", titleSuffix);
+      return `${header}\n${ch.content}`;
+    });
+    parts.push(P.SIMPLE_SECTION_CONFIRMED_CHAPTERS + "\n" + blocks.join("\n\n"));
+  }
+
+  // 当前指令（CURRENT_STATUS + CONTINUE_WRITING + 字数提醒，不含 facts/focus）
+  const instructionParts: string[] = [];
+  const currentCh = state.current_chapter ?? 1;
+  instructionParts.push(P.CURRENT_STATUS.replace("{current_ch}", String(currentCh)));
+  instructionParts.push(P.CONTINUE_WRITING.replace("{user_input}", user_input));
+  if (chapterLength) {
+    instructionParts.push(P.WORD_COUNT_REMINDER.replace("{chapter_length}", String(chapterLength)));
+  }
+  parts.push(instructionParts.join("\n\n"));
+
+  const userContent = parts.join("\n\n");
+  const userTokens = _count(userContent, llm).count;
+
+  // 简版用 p1_tokens 记整段 user 内容（语义上是"当前指令 + 全部上下文"），其他 p* 留 0。
+  // truncated_layers 永远空 —— 简版不主动截断；超 ctx 让 LLM 自己报错。
+  report.p1_tokens = userTokens;
+  report.total_input_tokens = systemTokens + userTokens;
+  report.budget_remaining = contextWindow - report.total_input_tokens - maxTokens;
+  report.truncated_layers = [];
+
+  const summary = createContextSummary();
+  try {
+    summary.pinned_count = (project.pinned_context ?? []).length;
+    summary.characters_used = charInjected;
+    summary.worldbuilding_used = wbInjected;
+    summary.total_input_tokens = systemTokens + userTokens;
+    summary.truncated_layers = [];
+  } catch {
+    // collection failure 不影响生成（沿用 D-0031 容错）
+  }
 
   const messages: Message[] = [
     { role: "system", content: systemPrompt },

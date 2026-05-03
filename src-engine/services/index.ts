@@ -24,6 +24,7 @@ export {
 export type { AssembleContextResult } from "./context_assembler.js";
 export {
   assemble_context,
+  assemble_context_simple,
   build_core_settings_layer,
   build_facts_layer,
   build_instruction,

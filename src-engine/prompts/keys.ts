@@ -78,6 +78,10 @@ export const REQUIRED_KEYS = [
 
   // === AI chapter title generation ===
   "CHAPTER_TITLE_PROMPT",             // f-string with {content}
+
+  // === FicForge Lite: simple_assembler ===
+  "SIMPLE_SECTION_CONFIRMED_CHAPTERS",
+  "SIMPLE_CHAPTER_HEADER",            // f-string with {num}, {title_suffix}
 ] as const;
 
 export type PromptKey = (typeof REQUIRED_KEYS)[number];

@@ -1,7 +1,20 @@
 // Copyright (c) 2026 FicForge Contributors
 // Licensed under the GNU Affero General Public License v3.0.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// FicForge Lite: 这些测试覆盖 build_system_prompt / build_instruction /
+// build_facts_layer / build_core_settings_layer 等完整模式分层断言，
+// 必须强制 simpleAssembler=false 让 assemble_context 走 P0-P5 路径。
+vi.mock("../../config/simple_features.js", () => ({
+  SIMPLE_FEATURES: {
+    simpleAssembler: false,
+    disableRAG: false,
+    disableFactsExtraction: false,
+    disableChapterSummary: false,
+  },
+}));
+
 import {
   build_system_prompt,
   build_instruction,
