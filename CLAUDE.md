@@ -1,4 +1,14 @@
-# FicForge · 粮坊 — Claude Code 项目指南
+# FicForge Lite · 粮坊·简 — Claude Code 项目指南
+
+> ⚠️ **FORK NOTE**：这是从主仓库 `D:\fanfic-system` fork 出来的简版（FicForge Lite）。
+> - **这个仓库的目的**：作为主 app 未来交互模式（ChatGPT 式对话面板 + 全塞 prompt）的设计原型，验证好后迁回主 app。同时填补 ChatGPT app 闪退期的写作工具空缺。
+> - **下次开新会话第一件事**：读 `docs/internal/plans/simple-app-mvp-plan.md`（plan 含 12 个任务、依赖图、并行执行建议），按 phase 1 开始。
+> - **跟主仓库的关系**：独立 git（`origin` 已 remove），独立 Capacitor APK（appId `com.ficforge.simple`）。主仓库的 PRD/decisions 仍然是 reference（CLAUDE.md 下文保留主仓库内容）。
+> - **简版独有约束**：feature flag 名 `SIMPLE_FEATURES`（在 `src-engine/config/simple_features.ts`），新组件命名 `Simple` 前缀（在 `src-ui/src/ui/simple/`），简版数据走 `~/.codebuddy/models.json` + appId 独立 dataDir。
+> - **Fork 时间**：2026-05-03，fork 自主仓库 commit `c4b0f42`（含同步禁用 commit）。
+> - **commit 风格**：跟主仓库一致。但**不 push 任何 remote**（独立 fork）。
+
+---
 
 ## 项目概况
 
