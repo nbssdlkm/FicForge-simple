@@ -212,7 +212,7 @@ function App() {
     return <SplashScreen visible={splashVisible} />;
   }
 
-  const isAuSpace = ["writer", "facts", "au_lore", "settings"].includes(currentPage);
+  const isAuSpace = ["chat", "writer", "facts", "au_lore", "settings"].includes(currentPage);
 
   return (
     <>

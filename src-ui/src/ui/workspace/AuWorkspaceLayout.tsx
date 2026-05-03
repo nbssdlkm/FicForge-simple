@@ -15,6 +15,8 @@ import { WriterLayout } from '../writer/WriterLayout';
 import { FactsLayout } from '../facts/FactsLayout';
 import { AuLoreLayout } from '../library/AuLoreLayout';
 import { AuSettingsLayout } from '../settings/AuSettingsLayout';
+import { SimpleChatPanel } from '../simple/SimpleChatPanel';
+import { SIMPLE_FEATURES } from '@ficforge/engine';
 import { AnimatePresence, motion } from 'framer-motion';
 import { rebuildIndex } from '../../api/engine-client';
 import { listChapters, updateChapterTitle, type ChapterInfo } from '../../api/engine-client';
@@ -184,9 +186,13 @@ function AuWorkspaceLayoutInner({ activeTab, auPath, onNavigate }: Props) {
   })() : null;
 
   if (isMobile) {
+    // FicForge Lite: 'chat' tab 暂未接入 MobileLayout（E1 真机测试时再补），
+    // 移动端访问 'chat' 时降级到 writer 阅读视图，避免 type cast 崩溃。
+    const mobileActivePage = (activeTab === 'chat' ? 'writer' : activeTab) as
+      'writer' | 'facts' | 'au_lore' | 'settings';
     return (
       <MobileLayout
-        activePage={activeTab as 'writer' | 'facts' | 'au_lore' | 'settings'}
+        activePage={mobileActivePage}
         auPath={auPath}
         auName={auName}
         chapters={chapters}
@@ -241,15 +247,19 @@ function AuWorkspaceLayoutInner({ activeTab, auPath, onNavigate }: Props) {
         </div>
 
         <div className="flex-1 flex flex-col pt-2 bg-surface/30 min-h-0">
-          {/* 4 workspace tabs — gold left-bar marks the active one */}
+          {/* workspace tabs — gold left-bar marks the active one. FicForge Lite 时
+              在原 4 个之前插入「对话」tab（指向 SimpleChatPanel）。 */}
           <div className="border-b border-rule px-2 pb-3 pt-1 shrink-0 space-y-0.5">
             {(
               [
-                { key: 'writer', label: t('writer.modeWrite') },
-                { key: 'facts', label: t('navigation.facts') },
-                { key: 'au_lore', label: t('navigation.auLore') },
-                { key: 'settings', label: t('navigation.settings') },
-              ] as const
+                ...(SIMPLE_FEATURES.simpleAssembler
+                  ? [{ key: 'chat' as const, label: t('simple.tabs.chat', { defaultValue: '对话' }) }]
+                  : []),
+                { key: 'writer' as const, label: t('writer.modeWrite') },
+                { key: 'facts' as const, label: t('navigation.facts') },
+                { key: 'au_lore' as const, label: t('navigation.auLore') },
+                { key: 'settings' as const, label: t('navigation.settings') },
+              ]
             ).map((tab) => {
               const isActive = activeTab === tab.key;
               return (
@@ -399,7 +409,19 @@ function AuWorkspaceLayoutInner({ activeTab, auPath, onNavigate }: Props) {
             transition={{ duration: 0.18, ease: "easeOut" }}
             className="flex-1 flex w-full h-full overflow-hidden"
           >
-            {activeTab === 'writer' && <WriterLayout auPath={auPath} onNavigate={onNavigate} viewChapter={viewingChapter} onClearViewChapter={() => setViewingChapter(null)} onChaptersChanged={refreshChapters} />}
+            {activeTab === 'chat' && <SimpleChatPanel auPath={auPath} onSwitchToWriter={() => onNavigate('writer', auPath)} />}
+            {activeTab === 'writer' && (
+              <WriterLayout
+                auPath={auPath}
+                onNavigate={onNavigate}
+                viewChapter={viewingChapter}
+                onClearViewChapter={() => setViewingChapter(null)}
+                onChaptersChanged={refreshChapters}
+                {...(SIMPLE_FEATURES.simpleAssembler
+                  ? { onSwitchToChat: () => onNavigate('chat', auPath) }
+                  : {})}
+              />
+            )}
             {activeTab === 'facts' && <FactsLayout auPath={auPath} />}
             {activeTab === 'au_lore' && <AuLoreLayout auPath={auPath} />}
             {activeTab === 'settings' && <AuSettingsLayout auPath={auPath} />}
