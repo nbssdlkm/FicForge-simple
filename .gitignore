@@ -61,3 +61,4 @@ test_out*.txt
 *.log
 release/
 src-ui/android/
+.tmp-briefs/
