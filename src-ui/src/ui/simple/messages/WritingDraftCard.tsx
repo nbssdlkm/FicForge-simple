@@ -90,16 +90,21 @@ export function WritingDraftCard({
       )}
       {showActions && (
         <div className="flex flex-wrap gap-2">
-          {message.status !== 'error' && (
+          {(message.status === 'pending' || message.status === 'error') && (
             <Button
               tone="accent" size="sm"
               disabled={isStreaming}
               onClick={() => onAccept(message.id)}
             >
-              {t('simple.draftCard.accept', {
-                defaultValue: '✓ 接受为第 {{num}} 章',
-                num: message.chapterNum,
-              })}
+              {message.status === 'error'
+                ? t('simple.draftCard.retryAccept', {
+                    defaultValue: '↻ 重试接受为第 {{num}} 章',
+                    num: message.chapterNum,
+                  })
+                : t('simple.draftCard.accept', {
+                    defaultValue: '✓ 接受为第 {{num}} 章',
+                    num: message.chapterNum,
+                  })}
             </Button>
           )}
           <Button

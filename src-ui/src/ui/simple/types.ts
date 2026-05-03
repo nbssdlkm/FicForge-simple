@@ -56,6 +56,8 @@ export interface SimpleWritingDraftMessage {
   acceptedAt?: string;
   acceptedRevision?: number;
   errorMessage?: string;
+  /** engine done 事件携带的 generated_with；confirm 时回传给 ops 审计。 */
+  generatedWith?: Record<string, unknown>;
 }
 
 export interface SimpleToolCallMessage {

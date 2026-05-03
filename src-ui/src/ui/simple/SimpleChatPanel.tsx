@@ -51,7 +51,6 @@ export function SimpleChatPanel({
 
   const [inputText, setInputText] = useState("");
   const [pendingChapterNum, setPendingChapterNum] = useState<number | null>(null);
-  const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [acceptingDraftId, setAcceptingDraftId] = useState<string | null>(null);
   const [chapterCount, setChapterCount] = useState(0);
 
@@ -59,7 +58,6 @@ export function SimpleChatPanel({
   useEffect(() => {
     setInputText("");
     setPendingChapterNum(null);
-    setActiveDraftId(null);
     setAcceptingDraftId(null);
     setChapterCount(0);
   }, [auPath]);
@@ -94,16 +92,20 @@ export function SimpleChatPanel({
             if (data.draft_label) {
               chat.setDraftLabel(draftId, data.draft_label);
             }
+            if (data.generated_with) {
+              chat.setDraftGeneratedWith(draftId, data.generated_with);
+            }
             chat.setDraftStatus(draftId, "pending");
-            setActiveDraftId(draftId);
           },
           onError: (data) => {
-            chat.setDraftStatus(draftId, "error", { errorMessage: data.message ?? "unknown" });
-            setActiveDraftId(null);
+            // 透传引擎结构化 error_code 给 UI 显示，不再被 "STREAM_FAILURE" 吞掉
+            const codeSuffix = data.error_code ? `[${data.error_code}] ` : "";
+            chat.setDraftStatus(draftId, "error", {
+              errorMessage: `${codeSuffix}${data.message ?? "unknown"}`,
+            });
           },
           onCancelled: () => {
             chat.setDraftStatus(draftId, "discarded");
-            setActiveDraftId(null);
           },
         },
       );
@@ -140,7 +142,8 @@ export function SimpleChatPanel({
     async (messageId: string) => {
       const target = chat.messages.find((m) => m.id === messageId);
       if (!target || target.kind !== "writing-draft") return;
-      if (target.status !== "pending") return;
+      // 允许 pending（首次接受）和 error（confirm 失败后重试）两种状态发起。
+      if (target.status !== "pending" && target.status !== "error") return;
       setAcceptingDraftId(messageId);
       const draftLabel = target.draftLabel && target.draftLabel !== "?" ? target.draftLabel : "A";
       const draftFileId = `ch${String(target.chapterNum).padStart(4, "0")}_draft_${draftLabel}.md`;
@@ -152,7 +155,7 @@ export function SimpleChatPanel({
           auPath,
           target.chapterNum,
           draftFileId,
-          undefined,
+          target.generatedWith,
           target.content,
         );
         chat.markDraftAccepted(messageId, result.revision);
@@ -171,12 +174,9 @@ export function SimpleChatPanel({
         showError(err, t("error_messages.unknown"));
       } finally {
         setAcceptingDraftId(null);
-        if (activeDraftId === messageId) {
-          setActiveDraftId(null);
-        }
       }
     },
-    [activeDraftId, auPath, chat, refreshChapterContext, showError, showSuccess, t],
+    [auPath, chat, refreshChapterContext, showError, showSuccess, t],
   );
 
   const handleRegenerateDraft = useCallback(
@@ -222,18 +222,17 @@ export function SimpleChatPanel({
         streaming.cancelStreaming();
       }
       chat.setDraftStatus(draftId, "discarded");
-      if (activeDraftId === draftId) {
-        setActiveDraftId(null);
-      }
     },
-    [activeDraftId, chat, streaming],
+    [chat, streaming],
   );
 
   // === 工具卡片：占位实现（C1 MVP 不接入实际 settings_chat dispatch） ===
+  // 用 'skipped' + resultNote 替代 'error'，状态为已知占位而非真错误，
+  // 后续接入 settings_chat dispatch 后用户可以一键重跑。
   const handleConfirmTool = useCallback(
     (messageId: string) => {
-      chat.setToolCallStatus(messageId, "error", {
-        errorMessage: t("simple.toolCard.notWired", {
+      chat.setToolCallStatus(messageId, "skipped", {
+        resultNote: t("simple.toolCard.notWired", {
           defaultValue: "工具调用集成尚未接入（计划在后续任务）",
         }),
       });

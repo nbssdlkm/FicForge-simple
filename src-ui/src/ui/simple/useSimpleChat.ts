@@ -40,6 +40,8 @@ export interface UseSimpleChatResult {
   setDraftContent: (id: string, finalText: string) => void;
   /** 用引擎返回的真实 draft label 替换流式期占位的 "?"。 */
   setDraftLabel: (id: string, label: string) => void;
+  /** 保存引擎返回的 generated_with 元数据，confirm 时回传引擎做 ops 审计。 */
+  setDraftGeneratedWith: (id: string, generatedWith: Record<string, unknown>) => void;
   /** 修改草稿状态（streaming → pending → accepted/rejected/discarded/error）。 */
   setDraftStatus: (id: string, status: DraftStatus, opts?: { errorMessage?: string; revision?: number }) => void;
   /** 接受草稿后回填元数据（acceptedAt + revision），同时把 status 设为 'accepted'。 */
@@ -142,6 +144,16 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
       updateMessage(id, (prev) => {
         if (prev.kind !== "writing-draft") return prev;
         return { ...prev, draftLabel: label };
+      });
+    },
+    [updateMessage],
+  );
+
+  const setDraftGeneratedWith = useCallback(
+    (id: string, generatedWith: Record<string, unknown>) => {
+      updateMessage(id, (prev) => {
+        if (prev.kind !== "writing-draft") return prev;
+        return { ...prev, generatedWith };
       });
     },
     [updateMessage],
@@ -277,6 +289,7 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
     appendDraftChunk,
     setDraftContent,
     setDraftLabel,
+    setDraftGeneratedWith,
     setDraftStatus,
     markDraftAccepted,
     appendToolCallMessage,

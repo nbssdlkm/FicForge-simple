@@ -677,6 +677,7 @@ export async function assemble_context_simple(
 
   // 全部已确认章节
   const chapters = await chapter_repo.list_main(au_id);
+  const chaptersInjected = chapters.length;
   if (chapters.length > 0) {
     const titlesMap = state.chapter_titles ?? {};
     const sorted = [...chapters].sort((a, b) => a.chapter_num - b.chapter_num);
@@ -706,9 +707,11 @@ export async function assemble_context_simple(
 
   // 简版用 p1_tokens 记整段 user 内容（语义上是"当前指令 + 全部上下文"），其他 p* 留 0。
   // truncated_layers 永远空 —— 简版不主动截断；超 ctx 让 LLM 自己报错。
+  // budget_remaining 在简版下含义模糊（"剩多少"在不切分时无意义），
+  // 钳到 ≥ 0 给消费方一个稳定语义；溢出靠 LLM 报错而非这里负数预警。
   report.p1_tokens = userTokens;
   report.total_input_tokens = systemTokens + userTokens;
-  report.budget_remaining = contextWindow - report.total_input_tokens - maxTokens;
+  report.budget_remaining = Math.max(0, contextWindow - report.total_input_tokens - maxTokens);
   report.truncated_layers = [];
 
   const summary = createContextSummary();
@@ -716,6 +719,7 @@ export async function assemble_context_simple(
     summary.pinned_count = (project.pinned_context ?? []).length;
     summary.characters_used = charInjected;
     summary.worldbuilding_used = wbInjected;
+    summary.chapters_injected = chaptersInjected;
     summary.total_input_tokens = systemTokens + userTokens;
     summary.truncated_layers = [];
   } catch {

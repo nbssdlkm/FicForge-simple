@@ -8,6 +8,7 @@ import { Button } from '../shared/Button';
 import { AlertCircle, Check } from 'lucide-react';
 import { Tag } from '../shared/Tag';
 import { useState, useEffect } from 'react';
+import { SIMPLE_FEATURES } from '@ficforge/engine';
 import { resolveDirtyChapter } from '../../api/engine-client';
 import { listFacts, extractFacts, addFact, type FactInfo, type ExtractedFactCandidate } from '../../api/engine-client';
 import { useTranslation } from '../../i18n/useAppTranslation';
@@ -69,6 +70,15 @@ export const DirtyModal = ({ isOpen, onClose, auPath, chapterNum, onResolved }: 
       });
 
     // AI extract (parallel)
+    // FicForge Lite: 简版禁用 facts 提取后，仍允许打开 dirty modal 看旧 facts 决议，
+    // 但跳过 AI 提取候选这一步；用户只能保留/废弃旧 facts，不再获取新提议。
+    if (SIMPLE_FEATURES.disableFactsExtraction) {
+      setExtracting(false);
+      setCandidates([]);
+      setSelectedCandidates(new Set());
+      setExtractError(null);
+      return;
+    }
     setExtracting(true);
     setExtractError(null);
     extractFacts(auPath, chapterNum)

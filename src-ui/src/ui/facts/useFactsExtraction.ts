@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license text.
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { SIMPLE_FEATURES } from '@ficforge/engine';
 import { addFact, submitFactsExtraction, type StateInfo, type ExtractedFactCandidate } from '../../api/engine-client';
 import { getEngine } from '../../api/engine-client';
 import { useTranslation } from '../../i18n/useAppTranslation';
@@ -121,6 +122,12 @@ export function useFactsExtraction(auPath: string, state: StateInfo | null, onSa
   }, [auPath]); // 仅 auPath 变化触发，subscribeToTask 通过 ref 引用
 
   const handleExtractClick = () => {
+    // FicForge Lite: 简版禁用 facts 提取，按钮在调用时静默 noop（防御深度 —— UI
+    // 层若直接 hide 按钮更优，但简版仍保留 facts 页用作主 app 完整模式回归路径）。
+    if (SIMPLE_FEATURES.disableFactsExtraction) {
+      showToast(t('facts.extractNoChapter'), 'info');
+      return;
+    }
     const totalConfirmed = (state?.current_chapter || 1) - 1;
     if (totalConfirmed <= 0) {
       showToast(t('facts.extractNoChapter'), 'info');
@@ -131,6 +138,7 @@ export function useFactsExtraction(auPath: string, state: StateInfo | null, onSa
   };
 
   const handleExtractConfirm = useCallback(async () => {
+    if (SIMPLE_FEATURES.disableFactsExtraction) return;
     setExtractRangeOpen(false);
     const [from, to] = extractRange;
     const requestAuPath = auPath;

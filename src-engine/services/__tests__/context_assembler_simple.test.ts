@@ -103,6 +103,62 @@ describe("assemble_context_simple (FicForge Lite)", () => {
     expect(userContent).not.toContain("## 人物设定");
   });
 
+  it("章节标题部分缺失时 header 退化为单纯章节号", async () => {
+    const adapter = new MockAdapter();
+    const chapterRepo = new FileChapterRepository(adapter);
+    const project = createProject({ project_id: "p1", au_id: "au_titles" });
+    const state = createState({
+      au_id: "au_titles", current_chapter: 4,
+      chapter_titles: { 1: "序章" },  // 第 2 / 3 章无 title
+    });
+    await seedChapter(chapterRepo, "au_titles", 1, "ch1");
+    await seedChapter(chapterRepo, "au_titles", 2, "ch2");
+    await seedChapter(chapterRepo, "au_titles", 3, "ch3");
+
+    const result = await assemble_context_simple(
+      project, state, "继续",
+      chapterRepo, "au_titles",
+      null, null, "zh",
+    );
+
+    const userContent = result.messages[1].content;
+    expect(userContent).toContain("### 第 1 章 序章");
+    expect(userContent).toContain("### 第 2 章\nch2");
+    expect(userContent).toContain("### 第 3 章\nch3");
+    expect(userContent).not.toContain("### 第 2 章 ");
+  });
+
+  it("context_summary 含 chapters_injected 数值", async () => {
+    const adapter = new MockAdapter();
+    const chapterRepo = new FileChapterRepository(adapter);
+    const project = createProject({ project_id: "p1", au_id: "au_chcount" });
+    const state = createState({ au_id: "au_chcount", current_chapter: 3 });
+    await seedChapter(chapterRepo, "au_chcount", 1, "x");
+    await seedChapter(chapterRepo, "au_chcount", 2, "y");
+
+    const result = await assemble_context_simple(
+      project, state, "写", chapterRepo, "au_chcount", null, null, "zh",
+    );
+    expect(result.context_summary.chapters_injected).toBe(2);
+  });
+
+  it("budget_remaining 不为负：超 ctx 时钳到 0", async () => {
+    const adapter = new MockAdapter();
+    const chapterRepo = new FileChapterRepository(adapter);
+    // 故意构造 contextWindow 极小的项目，让全塞内容超出
+    const project = createProject({
+      project_id: "p1", au_id: "au_overflow",
+      llm: { mode: "api" as never, model: "", api_base: "", api_key: "", local_model_path: "", ollama_model: "", context_window: 100 },
+    });
+    const state = createState({ au_id: "au_overflow", current_chapter: 1 });
+    await seedChapter(chapterRepo, "au_overflow", 1, "x".repeat(2000));
+
+    const result = await assemble_context_simple(
+      project, state, "写续集", chapterRepo, "au_overflow", null, null, "zh",
+    );
+    expect(result.budget_report.budget_remaining).toBeGreaterThanOrEqual(0);
+  });
+
   it("budget_report 不做截断：truncated_layers 为空，p1_tokens 为整段 user 内容", async () => {
     const adapter = new MockAdapter();
     const chapterRepo = new FileChapterRepository(adapter);
