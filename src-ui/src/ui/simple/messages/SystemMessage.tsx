@@ -1,6 +1,7 @@
 // Copyright (c) 2026 FicForge Contributors
 // Licensed under the GNU Affero General Public License v3.0.
 
+import { AlertCircle, AlertTriangle, Info, type LucideIcon } from "lucide-react";
 import type { SimpleSystemMessage } from "../types";
 
 interface SystemMessageProps {
@@ -8,18 +9,26 @@ interface SystemMessageProps {
 }
 
 const TONE_CLASSES: Record<SimpleSystemMessage["tone"], string> = {
-  info: "border-info/40 bg-info/10 text-info",
-  warning: "border-warning/40 bg-warning/10 text-warning",
-  error: "border-error/40 bg-error/10 text-error",
+  info: "border-info/30 bg-info/8 text-info",
+  warning: "border-warning/40 bg-warning/8 text-warning",
+  error: "border-error/40 bg-error/8 text-error",
+};
+
+const TONE_ICONS: Record<SimpleSystemMessage["tone"], LucideIcon> = {
+  info: Info,
+  warning: AlertTriangle,
+  error: AlertCircle,
 };
 
 export function SystemMessage({ message }: SystemMessageProps) {
+  const Icon = TONE_ICONS[message.tone];
   return (
     <div className="flex justify-center">
       <div
-        className={`rounded-md border px-3 py-2 text-xs ${TONE_CLASSES[message.tone]}`}
+        className={`flex items-start gap-2 rounded-sm border px-3 py-2 font-serif text-xs leading-relaxed ${TONE_CLASSES[message.tone]}`}
       >
-        {message.content}
+        <Icon size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+        <span>{message.content}</span>
       </div>
     </div>
   );

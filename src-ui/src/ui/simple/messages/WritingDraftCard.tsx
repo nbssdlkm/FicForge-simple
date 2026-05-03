@@ -2,6 +2,8 @@
 // Licensed under the GNU Affero General Public License v3.0.
 
 import { useState } from 'react';
+import { AlertCircle, Check, ChevronDown, ChevronUp, Clock, RotateCcw, Sparkles, X } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { SimpleWritingDraftMessage } from '../types';
 import { Card } from '../../shared/Card';
 import { Button } from '../../shared/Button';
@@ -18,28 +20,55 @@ interface WritingDraftCardProps {
 
 const PREVIEW_MAX = 600;
 
-function StatusBadge({ message }: { message: SimpleWritingDraftMessage }) {
-  switch (message.status) {
+interface StatusVisual {
+  Icon: LucideIcon | null;
+  className: string;
+  showSpinner?: boolean;
+}
+
+function statusVisual(status: SimpleWritingDraftMessage['status']): StatusVisual {
+  switch (status) {
     case 'streaming':
-      return (
-        <span className="flex items-center gap-1 text-blue-400">
-          <Spinner size="sm" />正在生成...
-        </span>
-      );
+      return { Icon: null, className: 'text-info', showSpinner: true };
     case 'pending':
-      return <span className="text-gray-400">待确认</span>;
+      return { Icon: Clock, className: 'text-ink-muted' };
     case 'accepted':
-      return (
-        <span className="text-green-500">
-          ✓ 已接受为第 {message.chapterNum} 章 · rev {message.acceptedRevision ?? 1}
-        </span>
-      );
+      return { Icon: Check, className: 'text-success' };
     case 'rejected':
     case 'discarded':
-      return <span className="text-gray-400">已丢弃</span>;
+      return { Icon: X, className: 'text-ink-faint' };
     case 'error':
-      return <span className="text-red-400">⚠ {message.errorMessage || '生成失败'}</span>;
+      return { Icon: AlertCircle, className: 'text-error' };
   }
+}
+
+function StatusBadge({ message, t }: { message: SimpleWritingDraftMessage; t: ReturnType<typeof useTranslation>['t'] }) {
+  const v = statusVisual(message.status);
+  const label = (() => {
+    switch (message.status) {
+      case 'streaming':
+        return t('simple.draftCard.statusStreaming', { defaultValue: '正在生成…' });
+      case 'pending':
+        return t('simple.draftCard.statusPending', { defaultValue: '待确认' });
+      case 'accepted':
+        return t('simple.draftCard.statusAccepted', {
+          defaultValue: '已接受为第 {{num}} 章 · rev {{rev}}',
+          num: message.chapterNum,
+          rev: message.acceptedRevision ?? 1,
+        });
+      case 'rejected':
+      case 'discarded':
+        return t('simple.draftCard.statusDiscarded', { defaultValue: '已丢弃' });
+      case 'error':
+        return message.errorMessage || t('simple.draftCard.statusError', { defaultValue: '生成失败' });
+    }
+  })();
+  return (
+    <span className={`inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.08em] ${v.className}`}>
+      {v.showSpinner ? <Spinner size="sm" /> : v.Icon ? <v.Icon size={12} /> : null}
+      <span className="font-serif text-[12px] tracking-normal normal-case">{label}</span>
+    </span>
+  );
 }
 
 export function WritingDraftCard({
@@ -56,7 +85,7 @@ export function WritingDraftCard({
   const showFull = isStreaming || !isLong || expanded;
   const displayContent =
     isStreaming && wordCount === 0
-      ? 'AI 正在思考...'
+      ? t('simple.draftCard.thinking', { defaultValue: 'AI 正在思考…' })
       : showFull
         ? message.content
         : message.content.slice(0, PREVIEW_MAX);
@@ -64,62 +93,80 @@ export function WritingDraftCard({
     message.status === 'streaming' || message.status === 'pending' || message.status === 'error';
 
   return (
-    <Card className="my-3">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm mb-3">
-        <span className="text-text/70">
-          🤖 第 {message.chapterNum} 章 · Draft {message.draftLabel} · {wordCount}字
+    <Card className="my-3 space-y-3 px-4 py-3">
+      {/* Eyebrow row: AI label + chapter slug + word count + status badge */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <span className="inline-flex items-center gap-1 font-mono text-[9px] uppercase tracking-[0.18em] text-gold-bright">
+          <Sparkles size={11} />
+          {t('simple.draftCard.eyebrow', { defaultValue: 'AI Draft' })}
         </span>
-        <span className="text-sm">
-          <StatusBadge message={message} />
+        <span className="font-mono text-[9px] uppercase tracking-[0.08em] text-ink-muted">
+          {t('simple.draftCard.chapterSlug', { defaultValue: 'Ch.{{num}} · Draft {{label}} · {{count}} chars', num: message.chapterNum, label: message.draftLabel, count: wordCount })}
+        </span>
+        <span className="ml-auto">
+          <StatusBadge message={message} t={t} />
         </span>
       </div>
-      <div className="whitespace-pre-wrap break-words leading-relaxed text-text/90 mb-3">
+
+      {/* Manuscript body — EB Garamond serif, generous leading */}
+      <div className="whitespace-pre-wrap break-words font-serif text-[14px] leading-[1.75] text-text/90">
         {displayContent}
       </div>
+
       {!isStreaming && isLong && (
-        <div className="mb-3">
+        <div className="flex">
           <Button
-            tone="neutral" fill="plain" size="sm"
+            tone="neutral"
+            fill="plain"
+            size="sm"
             onClick={() => setExpanded((prev) => !prev)}
+            className="font-mono text-[10px] uppercase tracking-[0.08em]"
           >
+            {expanded ? <ChevronUp size={12} className="mr-1" /> : <ChevronDown size={12} className="mr-1" />}
             {expanded
               ? t('simple.draftCard.collapse', { defaultValue: '折叠' })
               : t('simple.draftCard.expand', { defaultValue: '展开全文' })}
           </Button>
         </div>
       )}
+
       {showActions && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 border-t border-rule pt-3">
           {(message.status === 'pending' || message.status === 'error') && (
             <Button
-              tone="accent" size="sm"
+              tone="accent"
+              size="sm"
               disabled={isStreaming}
               onClick={() => onAccept(message.id)}
+              className="font-sans text-[11px] uppercase tracking-[0.08em]"
             >
+              {message.status === 'error' ? <RotateCcw size={12} className="mr-1" /> : <Check size={12} className="mr-1" />}
               {message.status === 'error'
-                ? t('simple.draftCard.retryAccept', {
-                    defaultValue: '↻ 重试接受为第 {{num}} 章',
-                    num: message.chapterNum,
-                  })
-                : t('simple.draftCard.accept', {
-                    defaultValue: '✓ 接受为第 {{num}} 章',
-                    num: message.chapterNum,
-                  })}
+                ? t('simple.draftCard.retryAccept', { defaultValue: '重试接受为第 {{num}} 章', num: message.chapterNum })
+                : t('simple.draftCard.accept', { defaultValue: '接受为第 {{num}} 章', num: message.chapterNum })}
             </Button>
           )}
           <Button
-            tone="neutral" fill="outline" size="sm"
+            tone="neutral"
+            fill="outline"
+            size="sm"
             disabled={isStreaming}
             onClick={() => onRegenerate(message.id)}
+            className="font-sans text-[11px] uppercase tracking-[0.08em]"
           >
-            {t('simple.draftCard.regenerate', { defaultValue: '↻ 再生成' })}
+            <RotateCcw size={12} className="mr-1" />
+            {t('simple.draftCard.regenerate', { defaultValue: '再生成' })}
           </Button>
           <Button
-            tone="destructive" fill="outline" size="sm"
+            tone="destructive"
+            fill="outline"
+            size="sm"
             disabled={isStreaming}
             onClick={() => onDiscard(message.id)}
+            className="font-sans text-[11px] uppercase tracking-[0.08em]"
           >
-            {t('simple.draftCard.discard', { defaultValue: '✗ 丢弃' })}
+            <X size={12} className="mr-1" />
+            {t('simple.draftCard.discard', { defaultValue: '丢弃' })}
           </Button>
         </div>
       )}

@@ -16,6 +16,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, BarChart3, BookOpen, OctagonAlert } from "lucide-react";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import { useFeedback } from "../../hooks/useFeedback";
 import {
@@ -300,26 +301,17 @@ export function SimpleChatPanel({
   // C5: token 估算。chapterCount 变化（接受后）触发重算。
   const tokenCount = useContextTokenCount(auPath, chapterCount);
 
-  const headerText = useMemo(() => {
-    const chNum = pendingChapterNum ?? 1;
-    return t("simple.header.summary", {
-      defaultValue: "共 {{count}} 章 · 下一章：第 {{next}} 章",
-      count: chapterCount,
-      next: chNum,
-    });
-  }, [chapterCount, pendingChapterNum, t]);
-
   const tokenBadge = useMemo(() => {
     const est = tokenCount.estimate;
     if (!est) return null;
     const formatThousand = (n: number) =>
       n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n);
-    const text = `${formatThousand(est.inputTokens)} / ${formatThousand(est.contextWindow)} tokens`;
+    const valueText = `${formatThousand(est.inputTokens)} / ${formatThousand(est.contextWindow)}`;
+    const Icon = est.level === "over" ? OctagonAlert : est.level === "warn" ? AlertTriangle : BarChart3;
     const colorClass =
-      est.level === "over" ? "text-error border-error/40 bg-error/10"
-      : est.level === "warn" ? "text-warning border-warning/40 bg-warning/10"
-      : "text-ink-muted border-rule";
-    const icon = est.level === "over" ? "🚫" : est.level === "warn" ? "⚠️" : "📊";
+      est.level === "over" ? "border-error/50 bg-error/8 text-error"
+      : est.level === "warn" ? "border-warning/50 bg-warning/8 text-warning"
+      : "border-rule bg-surface text-ink-muted";
     const tooltip = est.level === "over"
       ? t("simple.header.tokensOver", { defaultValue: "超过模型上限，下次发送可能失败" })
       : est.level === "warn"
@@ -327,29 +319,43 @@ export function SimpleChatPanel({
       : "";
     return (
       <span
-        className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs ${colorClass}`}
+        className={`inline-flex items-baseline gap-1 rounded-full border px-[7px] py-[3px] font-mono text-[9px] uppercase tracking-[0.08em] ${colorClass}`}
         title={tooltip}
       >
-        <span aria-hidden="true">{icon}</span>
-        {text}
+        <Icon size={10} className="self-center" />
+        <strong className="font-display text-[11px] font-semibold not-italic tracking-normal">
+          {valueText}
+        </strong>
+        <span>{t("simple.header.tokensUnit", { defaultValue: "tokens" })}</span>
       </span>
     );
   }, [tokenCount.estimate, t]);
 
   return (
     <div className={`flex h-full min-h-0 flex-col bg-background ${className}`}>
-      <header className="flex items-center justify-between gap-3 border-b border-black/10 bg-surface px-4 py-3 text-sm dark:border-white/10">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <span className="truncate font-semibold text-text">{headerText}</span>
+      <header className="flex items-center justify-between gap-3 border-b border-rule bg-surface px-4 py-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+          <span className="inline-flex items-baseline gap-1 font-mono text-[9px] uppercase tracking-[0.08em] text-ink-muted">
+            <span>{t("simple.header.chaptersLabel", { defaultValue: "Chapters" })}</span>
+            <strong className="font-display text-[12px] font-semibold not-italic tracking-normal text-accent">
+              {chapterCount}
+            </strong>
+            <span className="text-ink-faint">·</span>
+            <span>{t("simple.header.nextLabel", { defaultValue: "Next" })}</span>
+            <strong className="font-display text-[12px] font-semibold not-italic tracking-normal text-accent">
+              {pendingChapterNum ?? 1}
+            </strong>
+          </span>
           {tokenBadge}
         </div>
         {onSwitchToWriter ? (
           <button
             type="button"
             onClick={onSwitchToWriter}
-            className="shrink-0 rounded-md border border-black/10 px-2 py-1 text-xs text-ink-muted hover:bg-surface dark:border-white/10"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-sm border border-rule bg-surface px-3 py-1.5 font-sans text-[11px] font-medium uppercase tracking-[0.08em] text-ink-muted transition-colors hover:border-gold-bright/60 hover:text-text"
           >
-            {t("simple.header.openWriter", { defaultValue: "📖 章节列表 / 阅读视图" })}
+            <BookOpen size={12} />
+            {t("simple.header.openWriter", { defaultValue: "Reading View" })}
           </button>
         ) : null}
       </header>

@@ -2,6 +2,8 @@
 // Licensed under the GNU Affero General Public License v3.0.
 
 import { useEffect, useRef } from "react";
+import type { LucideIcon } from "lucide-react";
+import { BookOpen, FileText, Pencil, PenSquare } from "lucide-react";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import type { SimpleChatMessage } from "./types";
 import { UserMessage } from "./messages/UserMessage";
@@ -27,11 +29,14 @@ interface SimpleChatHistoryProps {
   onTogglePreview: (messageId: string) => void;
 }
 
-function ExampleHint({ icon, label }: { icon: string; label: string }) {
+function ExampleHint({ icon: Icon, kind, label }: { icon: LucideIcon; kind: string; label: string }) {
   return (
-    <div className="flex items-start gap-2 rounded-md border border-rule bg-surface px-3 py-2 text-xs text-ink-muted">
-      <span aria-hidden="true">{icon}</span>
-      <span>{label}</span>
+    <div className="flex items-start gap-3 rounded-sm border border-rule bg-surface px-4 py-3 transition-colors hover:border-gold-bright/60">
+      <Icon size={14} className="mt-0.5 shrink-0 text-accent" />
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-gold-bright">{kind}</span>
+        <span className="font-serif text-[13px] leading-relaxed text-text/85">{label}</span>
+      </div>
     </div>
   );
 }
@@ -74,27 +79,48 @@ export function SimpleChatHistory({
   if (messages.length === 0) {
     return (
       <div ref={scrollRef} className="flex h-full items-center justify-center overflow-y-auto px-4 py-12">
-        <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-6 text-center">
+        <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-8 text-center">
           <div className="flex flex-col items-center gap-3">
-            <span className="text-5xl" aria-hidden="true">📜</span>
-            <h2 className="font-display text-2xl font-semibold text-text">
-              {t("simple.history.emptyTitle", { defaultValue: "跟 AI 对话开始写文" })}
+            <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-gold-bright">
+              {t("simple.history.eyebrow", { defaultValue: "§ Dialogue · Quill" })}
+            </span>
+            <h2 className="font-display text-3xl font-medium uppercase leading-[1.1] tracking-[0.04em] text-accent [.theme-night_&]:text-inv-text md:text-[36px]">
+              {t("simple.history.emptyTitle", { defaultValue: "Quill at the ready" })}
             </h2>
-            <p className="max-w-md text-sm leading-relaxed text-ink-muted">
-              {t("simple.history.emptyDesc", {
-                defaultValue: "简版默认全塞所有设定 + 已写章节给 LLM。直接说要写什么、要查什么、要改什么 —— AI 会自动决定走流式生成 / 拉章节预览 / 改设定。",
-              })}
+            <p className="font-serif text-[13px] font-normal tracking-[0.04em] text-ink-muted">
+              {t("simple.history.emptySubtitle", { defaultValue: "跟 AI 对话开始写文" })}
             </p>
           </div>
+          <p className="max-w-md font-serif text-sm leading-relaxed text-text/75">
+            {t("simple.history.emptyDesc", {
+              defaultValue: "简版默认把所有设定 + 已写章节全塞给 LLM。直接说要写什么、查什么、改什么 —— AI 自动决定走流式生成、拉章节预览，还是改设定。",
+            })}
+          </p>
           <div className="grid w-full max-w-md grid-cols-1 gap-2 text-left">
-            <ExampleHint icon="✍️" label={t("simple.history.example1", { defaultValue: "写第一章 主角进酒馆，遇到神秘的剑客" })} />
-            <ExampleHint icon="📖" label={t("simple.history.example2", { defaultValue: "看一下第 2 章" })} />
-            <ExampleHint icon="📄" label={t("simple.history.example3", { defaultValue: "看 characters/Alice.md" })} />
-            <ExampleHint icon="✏️" label={t("simple.history.example4", { defaultValue: "把 Alice 的发色改成银色" })} />
+            <ExampleHint
+              icon={PenSquare}
+              kind={t("simple.history.exampleKind.write", { defaultValue: "Compose" })}
+              label={t("simple.history.example1", { defaultValue: "写第一章 主角进酒馆，遇到神秘的剑客" })}
+            />
+            <ExampleHint
+              icon={BookOpen}
+              kind={t("simple.history.exampleKind.read", { defaultValue: "Inspect" })}
+              label={t("simple.history.example2", { defaultValue: "看一下第 2 章" })}
+            />
+            <ExampleHint
+              icon={FileText}
+              kind={t("simple.history.exampleKind.lore", { defaultValue: "Lore" })}
+              label={t("simple.history.example3", { defaultValue: "看 characters/Alice.md" })}
+            />
+            <ExampleHint
+              icon={Pencil}
+              kind={t("simple.history.exampleKind.amend", { defaultValue: "Amend" })}
+              label={t("simple.history.example4", { defaultValue: "把 Alice 的发色改成银色" })}
+            />
           </div>
-          <p className="text-xs text-ink-faint">
+          <p className="font-serif text-xs italic text-ink-faint">
             {t("simple.history.emptyFootnote", {
-              defaultValue: "AI 会先问明意图再动手 —— 所有设定改动都要你点【确认】才会落盘。",
+              defaultValue: "AI 会先问明意图再动手；所有设定改动都要你点确认才会落盘。",
             })}
           </p>
         </div>

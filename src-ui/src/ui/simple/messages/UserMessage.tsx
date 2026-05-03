@@ -1,6 +1,7 @@
 // Copyright (c) 2026 FicForge Contributors
 // Licensed under the GNU Affero General Public License v3.0.
 
+import { useTranslation } from "../../../i18n/useAppTranslation";
 import type { SimpleUserMessage } from "../types";
 
 interface UserMessageProps {
@@ -8,10 +9,16 @@ interface UserMessageProps {
 }
 
 export function UserMessage({ message }: UserMessageProps) {
+  const { t } = useTranslation();
   return (
     <div className="flex justify-end">
-      <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-accent px-4 py-2 text-sm text-inv-text shadow-sm">
-        <div className="whitespace-pre-wrap break-words leading-relaxed">{message.content}</div>
+      <div className="max-w-[85%] rounded-sm border border-accent/40 bg-accent/8 px-4 py-3">
+        <div className="mb-1 font-mono text-[9px] uppercase tracking-[0.18em] text-accent/80">
+          {t("simple.user.eyebrow", { defaultValue: "§ You" })}
+        </div>
+        <div className="whitespace-pre-wrap break-words font-serif text-[14px] leading-relaxed text-text">
+          {message.content}
+        </div>
       </div>
     </div>
   );
