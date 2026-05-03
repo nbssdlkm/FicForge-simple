@@ -2,6 +2,11 @@
 // Licensed under the GNU Affero General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
+/**
+ * @deprecated FicForge Lite: 生成功能已下放到 SimpleChatPanel。本 hook 仍由 WriterLayout
+ * 持有以保留主 app 完整模式的回归路径；简版默认入口不再触发 hook 内的生成动作。
+ */
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,

@@ -2,6 +2,18 @@
 // Licensed under the GNU Affero General Public License v3.0.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// FicForge Lite: 这套测试断言 RAG 增量索引行为，必须强制 disableRAG=false 让简版
+// SIMPLE_FEATURES.disableRAG 守卫不生效。
+vi.mock("../../../../src-engine/config/simple_features.js", () => ({
+  SIMPLE_FEATURES: {
+    simpleAssembler: false,
+    disableRAG: false,
+    disableFactsExtraction: false,
+    disableChapterSummary: false,
+  },
+}));
+
 import * as engineModule from "@ficforge/engine";
 import { createDraft, IndexStatus } from "@ficforge/engine";
 import { MockAdapter } from "../../../../src-engine/repositories/__tests__/mock_adapter.js";

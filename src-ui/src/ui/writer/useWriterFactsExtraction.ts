@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license text.
 
 import { useState, useRef, useCallback, useEffect } from 'react';
+import { SIMPLE_FEATURES } from '@ficforge/engine';
 import { extractFacts, addFact, type ExtractedFactCandidate } from '../../api/engine-client';
 import {
   getSkipFactsPromptDefault,
@@ -49,6 +50,8 @@ export function useWriterFactsExtraction(auPath: string) {
   }, [closeFactsPrompt]);
 
   const handleOpenExtractReview = useCallback(async (lastConfirmedChapter: number | null) => {
+    // FicForge Lite: 简版禁用 facts 提取后任何调用方都该静默 noop（防御深度）。
+    if (SIMPLE_FEATURES.disableFactsExtraction) return;
     if (!lastConfirmedChapter) return;
     const requestAuPath = auPath;
 

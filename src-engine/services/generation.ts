@@ -7,6 +7,7 @@
  * 返回 AsyncGenerator，前端直接消费。
  */
 
+import { SIMPLE_FEATURES } from "../config/simple_features.js";
 import type { BudgetReport } from "../domain/budget_report.js";
 import type { ContextSummary } from "../domain/context_summary.js";
 import { FactStatus, IndexStatus } from "../domain/enums.js";
@@ -212,9 +213,11 @@ export async function* generate_chapter(
     }
 
     // === 步骤 1.8：RAG 检索（STALE 时也尝试召回，并在 summary 标记索引可能过期）===
+    // FicForge Lite: SIMPLE_FEATURES.disableRAG 时整段跳过；assemble_context_simple
+    // 也不会消费 rag_text，保持闭环。
     const indexReady = state.index_status === IndexStatus.READY;
     let ragChunksDetail: ChunkWithCollection[] = [];
-    if (rag_text === null && vector_repo && embedding_provider) {
+    if (!SIMPLE_FEATURES.disableRAG && rag_text === null && vector_repo && embedding_provider) {
       try {
         const castReg = project.cast_registry ?? { characters: [] };
         const activeChars = build_active_chars(state, user_input, project, facts, castReg);

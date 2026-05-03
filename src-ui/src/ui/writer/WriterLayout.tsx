@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license text.
 
 import { useCallback, useEffect, useState } from 'react';
+import { SIMPLE_FEATURES } from '@ficforge/engine';
 import { useKV } from '../../hooks/useKV';
 import { useFeedback } from '../../hooks/useFeedback';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
@@ -32,9 +33,17 @@ import { useWriterInstructionInput } from './useWriterInstructionInput';
 import { useWriterModeController } from './useWriterModeController';
 import { deriveWriterDisplayState } from './writerDisplayState';
 
-type WriterLayoutProps = { auPath: string; onNavigate: (page: string) => void; viewChapter?: number | null; onClearViewChapter?: () => void; onChaptersChanged?: () => void };
+type WriterLayoutProps = {
+  auPath: string;
+  onNavigate: (page: string) => void;
+  viewChapter?: number | null;
+  onClearViewChapter?: () => void;
+  onChaptersChanged?: () => void;
+  /** FicForge Lite: 提供时，header 显示一个"切换到对话面板"按钮，调用即返回简版默认视图。父级负责实际路由（C1 任务）。 */
+  onSwitchToChat?: () => void;
+};
 
-export const WriterLayout = ({ auPath, onNavigate, viewChapter, onClearViewChapter, onChaptersChanged }: WriterLayoutProps) => {
+export const WriterLayout = ({ auPath, onNavigate, viewChapter, onClearViewChapter, onChaptersChanged, onSwitchToChat }: WriterLayoutProps) => {
   const { t, i18n } = useTranslation();
   const { showError, showSuccess, showToast } = useFeedback();
   const isMobile = useMediaQuery('(max-width: 768px)');
@@ -102,7 +111,9 @@ export const WriterLayout = ({ auPath, onNavigate, viewChapter, onClearViewChapt
     activeDraftIndex: draftCtrl.activeDraftIndex,
     chapterTitle: chrome.chapterTitle,
     focusSelection: focusController.focusSelection,
-    skipFactsPrompt: factsExtraction.skipFactsPrompt,
+    // FicForge Lite: disableFactsExtraction 时强制跳过提示，让 chapterActions 的
+    // skip 分支直接走"确认成功 toast" 路径，不再触发 onOpenFactsPrompt。
+    skipFactsPrompt: factsExtraction.skipFactsPrompt || SIMPLE_FEATURES.disableFactsExtraction,
     loadGuard,
     clearDraftState,
     replaceDraftSummaries,
@@ -112,7 +123,11 @@ export const WriterLayout = ({ auPath, onNavigate, viewChapter, onClearViewChapt
     onCloseFinalizeConfirm: chrome.closeFinalizeConfirm,
     onCloseDiscardConfirm: chrome.closeDiscardConfirm,
     onCloseUndoConfirm: chrome.closeUndoConfirm,
-    onOpenFactsPrompt: () => factsExtraction.setFactsPromptOpen(true),
+    // FicForge Lite: disableFactsExtraction 时永远不开 facts 提取提示。
+    onOpenFactsPrompt: () => {
+      if (SIMPLE_FEATURES.disableFactsExtraction) return;
+      factsExtraction.setFactsPromptOpen(true);
+    },
     showSuccess,
     showToast,
     showError,
@@ -259,6 +274,13 @@ export const WriterLayout = ({ auPath, onNavigate, viewChapter, onClearViewChapt
             actions={<><Button tone="neutral" fill="plain" size="sm" className="h-11 text-xs md:h-6" onClick={() => chrome.openDirty(dirtyChapterNum)}>{t('dirty.goResolve')}</Button><Button tone="neutral" fill="plain" size="sm" className="h-11 text-xs text-text/50 md:h-6" onClick={chrome.dismissDirtyBanner}>{t('dirty.dismissBanner')}</Button></>}
           />
         )}
+        {onSwitchToChat ? (
+          <div className="flex items-center justify-end gap-2 border-b border-black/10 bg-background px-4 py-2 dark:border-white/10">
+            <Button tone="accent" fill="solid" size="sm" onClick={onSwitchToChat}>
+              💬 {t('simple.openChatPanel', { defaultValue: '切换到对话面板' })}
+            </Button>
+          </div>
+        ) : null}
         <WriterHeader {...headerProps} />
         <div className={mode === 'write' ? 'flex flex-1 flex-col min-h-0' : 'hidden'}>
           <div className="flex flex-1 justify-center overflow-y-auto w-full pb-16 md:pb-12">

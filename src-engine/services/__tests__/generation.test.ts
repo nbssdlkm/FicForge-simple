@@ -2,6 +2,18 @@
 // Licensed under the GNU Affero General Public License v3.0.
 
 import { describe, expect, it, beforeEach, vi } from "vitest";
+
+// FicForge Lite: 这套测试覆盖完整模式（含 RAG 流水线、P0-P5 budget），
+// 必须强制所有 simple flags=false。简版默认值在产品代码生效，测试不受影响。
+vi.mock("../../config/simple_features.js", () => ({
+  SIMPLE_FEATURES: {
+    simpleAssembler: false,
+    disableRAG: false,
+    disableFactsExtraction: false,
+    disableChapterSummary: false,
+  },
+}));
+
 import { generate_chapter, is_empty_intent } from "../generation.js";
 import type { GenerationEvent } from "../generation.js";
 import { createProject, createLLMConfig } from "../../domain/project.js";
