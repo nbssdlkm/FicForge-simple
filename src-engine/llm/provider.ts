@@ -42,9 +42,27 @@ export interface LLMResponse {
   tool_calls?: ToolCall[];
 }
 
+/**
+ * 流式 tool_call 增量。OpenAI 协议把 tool_call 拆成多段：
+ * 首次给 index/id/type/function.name，后续给 function.arguments 的字符串片段。
+ * 调用方按 index 累积 arguments，finish_reason='tool_calls' 时拼装完整 ToolCall。
+ */
+export interface ToolCallChunkDelta {
+  index: number;
+  id?: string;
+  type?: "function";
+  function?: {
+    name?: string;
+    /** 部分 JSON 字符串片段；调用方累加到对应 index 的 args 缓冲。 */
+    arguments?: string;
+  };
+}
+
 /** 流式生成的单个增量片段。 */
 export interface LLMChunk {
   delta: string;
+  /** 当本片段含 tool_call 信息时不为空（content + tool_calls 同 chunk 互斥时各有所长）。 */
+  tool_call_deltas?: ToolCallChunkDelta[];
   is_final: boolean;
   input_tokens: number | null;
   output_tokens: number | null;

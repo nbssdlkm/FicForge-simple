@@ -1,0 +1,291 @@
+// Copyright (c) 2026 FicForge Contributors
+// Licensed under the GNU Affero General Public License v3.0.
+
+/**
+ * FicForge Lite — simple_chat_dispatch
+ *
+ * 简版统一对话调度：一次 LLM streaming + tools 调用同时支持
+ *  (a) 写章节（content stream → 落 draft 文件）
+ *  (b) tool calls（show_chapter / show_setting / modify_*_file 等）
+ *
+ * 调用方据 finish_reason 分流：
+ *  - 'stop'        → write 路径（emit token chunks + done_text + 写 draft）
+ *  - 'tool_calls'  → tool 路径（emit done_tools 携带完整 ToolCall[]，UI 端执行）
+ *
+ * 此 service 不执行 tool 副作用（show_* 是 UI 状态变化；modify_* 沿用现有
+ * settings_chat 执行栈），只产出意图。
+ */
+
+import type { Project } from "../domain/project.js";
+import type { State } from "../domain/state.js";
+import type { Settings } from "../domain/settings.js";
+import type { ChapterRepository } from "../repositories/interfaces/chapter.js";
+import type { DraftRepository } from "../repositories/interfaces/draft.js";
+import type { PlatformAdapter } from "../platform/adapter.js";
+import type { LLMProvider, ToolCall, ToolDefinition, ToolCallChunkDelta } from "../llm/provider.js";
+import { LLMError } from "../llm/provider.js";
+import { create_provider, resolve_llm_config, resolve_llm_params } from "../llm/config_resolver.js";
+import { assemble_context_simple } from "./context_assembler.js";
+import { withAuLock } from "./au_lock.js";
+import { createDraft } from "../domain/draft.js";
+import { createGeneratedWith } from "../domain/generated_with.js";
+import type { GeneratedWith } from "../domain/generated_with.js";
+import { now_utc, joinPath } from "../repositories/implementations/file_utils.js";
+import { get_tools_for_mode } from "../domain/settings_tools.js";
+
+// ---------------------------------------------------------------------------
+// 常量 — UI 端 switch case 引用，避免字符串散落
+// ---------------------------------------------------------------------------
+
+export const SIMPLE_TOOL_SHOW_CHAPTER = "show_chapter";
+export const SIMPLE_TOOL_SHOW_SETTING = "show_setting";
+
+// ---------------------------------------------------------------------------
+// 事件 + 参数 schema
+// ---------------------------------------------------------------------------
+
+export type SimpleChatEvent =
+  | { type: "token"; data: string }
+  | { type: "tool_call"; data: ToolCall }                         // 累积完成的单个 tool call
+  | { type: "done_text"; data: { full_text: string; draft_label: string; chapter_num: number; generated_with: GeneratedWith } }
+  | { type: "done_tools"; data: { tool_calls: ToolCall[] } }
+  | { type: "error"; data: { error_code: string; message: string; actions: string[]; partial_draft_label: string | null } };
+
+export interface SimpleChatDispatchParams {
+  au_id: string;
+  chapter_num: number;
+  user_input: string;
+  session_llm: Record<string, string> | null;
+  session_params: Record<string, number> | null;
+  project: Project;
+  state: State;
+  settings: Settings;
+  chapter_repo: ChapterRepository;
+  draft_repo: DraftRepository;
+  adapter: PlatformAdapter;
+  language?: "zh" | "en";
+  signal?: AbortSignal;
+  /** 测试注入：override LLM provider。 */
+  _provider_override?: LLMProvider;
+  /** 测试注入：override tools 列表。默认走 get_tools_for_mode("simple")。 */
+  _tools_override?: ToolDefinition[];
+}
+
+// ---------------------------------------------------------------------------
+// 内部：tool_call 累积器
+// ---------------------------------------------------------------------------
+
+interface ToolBuffer {
+  index: number;
+  id: string;
+  name: string;
+  args: string;
+}
+
+function applyToolDelta(buffers: Map<number, ToolBuffer>, delta: ToolCallChunkDelta): void {
+  let buf = buffers.get(delta.index);
+  if (!buf) {
+    buf = { index: delta.index, id: delta.id ?? "", name: "", args: "" };
+    buffers.set(delta.index, buf);
+  }
+  if (delta.id) buf.id = delta.id;
+  if (delta.function?.name) buf.name += delta.function.name;
+  if (delta.function?.arguments) buf.args += delta.function.arguments;
+}
+
+function finalizeToolCalls(buffers: Map<number, ToolBuffer>): ToolCall[] {
+  return [...buffers.values()]
+    .sort((a, b) => a.index - b.index)
+    .map((b, i) => ({
+      id: b.id || `tc-${Date.now()}-${i}`,
+      type: "function" as const,
+      function: { name: b.name, arguments: b.args || "{}" },
+    }));
+}
+
+function nextDraftLabel(existingLabels: string[]): string {
+  const used = new Set(existingLabels);
+  for (let i = 0; i < 26; i++) {
+    const label = String.fromCharCode(65 + i);
+    if (!used.has(label)) return label;
+  }
+  throw new Error("草稿标签已用尽（A-Z）");
+}
+
+async function loadMdDir(adapter: PlatformAdapter, dirPath: string): Promise<Record<string, string>> {
+  const result: Record<string, string> = {};
+  let exists = false;
+  try {
+    exists = await adapter.exists(dirPath);
+  } catch {
+    return result;
+  }
+  if (!exists) return result;
+  let files: string[] = [];
+  try {
+    files = await adapter.listDir(dirPath);
+  } catch {
+    return result;
+  }
+  for (const f of files.sort()) {
+    if (!f.endsWith(".md")) continue;
+    try {
+      const content = await adapter.readFile(joinPath(dirPath, f));
+      result[f.replace(/\.md$/, "")] = content;
+    } catch {
+      continue;
+    }
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// 主流程
+// ---------------------------------------------------------------------------
+
+export async function* dispatch_simple_chat(
+  params: SimpleChatDispatchParams,
+): AsyncGenerator<SimpleChatEvent> {
+  const {
+    au_id, chapter_num, user_input,
+    session_llm, session_params,
+    project, state, settings,
+    chapter_repo, draft_repo, adapter,
+    language = "zh", signal,
+    _provider_override, _tools_override,
+  } = params;
+
+  let label = "";
+  let fullText = "";
+  const startTime = performance.now();
+  const toolBuffers = new Map<number, ToolBuffer>();
+
+  try {
+    const llmConfig = resolve_llm_config(session_llm, project, settings);
+    const modelName = llmConfig.model;
+    const llmParams = resolve_llm_params(modelName, session_params, project, settings);
+    const provider = _provider_override ?? create_provider(llmConfig);
+
+    const [character_files, worldbuilding_files] = await Promise.all([
+      loadMdDir(adapter, joinPath(au_id, "characters")),
+      loadMdDir(adapter, joinPath(au_id, "worldbuilding")),
+    ]);
+
+    const ctx = await assemble_context_simple(
+      project, state, user_input,
+      chapter_repo, au_id,
+      character_files, worldbuilding_files, language,
+    );
+    const { messages, max_tokens } = ctx;
+
+    const tools = (_tools_override ?? (get_tools_for_mode("simple") as unknown as ToolDefinition[]));
+
+    let inputTokens = 0;
+    let outputTokens: number | null = null;
+    let finishReason: string | null = null;
+
+    for await (const chunk of provider.generateStream({
+      messages,
+      max_tokens,
+      temperature: llmParams.temperature,
+      top_p: llmParams.top_p,
+      tools,
+      tool_choice: "auto",
+      signal,
+    })) {
+      if (chunk.delta) {
+        fullText += chunk.delta;
+        yield { type: "token", data: chunk.delta };
+      }
+      if (chunk.tool_call_deltas) {
+        for (const d of chunk.tool_call_deltas) applyToolDelta(toolBuffers, d);
+      }
+      if (chunk.input_tokens !== null) inputTokens = chunk.input_tokens;
+      if (chunk.output_tokens !== null) outputTokens = chunk.output_tokens;
+      if (chunk.finish_reason !== null) finishReason = chunk.finish_reason;
+    }
+
+    const elapsedMs = Math.trunc(performance.now() - startTime);
+    const ts = now_utc();
+
+    // === 分流：tool_calls vs text ===
+    if (finishReason === "tool_calls" || (toolBuffers.size > 0 && !fullText)) {
+      const calls = finalizeToolCalls(toolBuffers);
+      for (const c of calls) yield { type: "tool_call", data: c };
+      yield { type: "done_tools", data: { tool_calls: calls } };
+      return;
+    }
+
+    // text 路径：写 draft + emit done_text
+    const existingDrafts = await draft_repo.list_by_chapter(au_id, chapter_num);
+    label = nextDraftLabel(existingDrafts.map((d) => d.variant));
+
+    const gw = createGeneratedWith({
+      mode: llmConfig.mode,
+      model: modelName,
+      temperature: llmParams.temperature,
+      top_p: llmParams.top_p,
+      input_tokens: inputTokens,
+      output_tokens: outputTokens ?? 0,
+      char_count: fullText.length,
+      duration_ms: elapsedMs,
+      generated_at: ts,
+    });
+
+    const draft = createDraft({
+      au_id, chapter_num, variant: label,
+      content: fullText, generated_with: gw,
+    });
+    await withAuLock(au_id, async () => {
+      await draft_repo.save(draft);
+    });
+
+    yield {
+      type: "done_text",
+      data: {
+        full_text: fullText,
+        draft_label: label,
+        chapter_num,
+        generated_with: gw,
+      },
+    };
+  } catch (e) {
+    if (e instanceof DOMException ? e.name === "AbortError" : e instanceof Error && e.name === "AbortError") {
+      throw e;
+    }
+
+    // 部分 text 救回为 draft（方便用户手工挽救）
+    if (fullText && label) {
+      const partial = createDraft({
+        au_id, chapter_num, variant: label, content: fullText,
+      });
+      try {
+        await withAuLock(au_id, async () => { await draft_repo.save(partial); });
+      } catch { /* 已是兜底，再失败也不阻断 error 回报 */ }
+    }
+
+    if (e instanceof LLMError) {
+      yield {
+        type: "error",
+        data: {
+          error_code: e.error_code,
+          message: e.message,
+          actions: e.actions,
+          partial_draft_label: fullText ? label : null,
+        },
+      };
+      return;
+    }
+
+    yield {
+      type: "error",
+      data: {
+        error_code: "DISPATCH_FAILURE",
+        message: e instanceof Error ? e.message : String(e),
+        actions: [],
+        partial_draft_label: fullText ? label : null,
+      },
+    };
+  }
+}
+

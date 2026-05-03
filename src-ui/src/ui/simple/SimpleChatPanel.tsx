@@ -4,31 +4,30 @@
 /**
  * FicForge Lite — SimpleChatPanel（粮坊·简对话面板）
  *
- * 简版默认 AU 视图。承担"用户对话 → AI 流式生成章节 → 接受为正式章节"的核心写作流。
+ * 简版默认 AU 视图，承担：
+ * - 用户对话 → 单次 LLM streaming + tools 调度（dispatch_simple_chat）
+ * - 写章节路径：流式输出到 WritingDraftCard，用户接受后 confirmChapter
+ * - 查看路径：show_chapter / show_setting tool 自动转成 ChapterPreviewCard /
+ *   SettingPreviewCard inline 折叠展示
+ * - 修改路径：modify_*_file / add_pinned_context 等 emit ToolCallCard，等用户
+ *   确认（C2-续：execute 沿用 settings_chat 栈，目前是占位）
  *
- * C1 范围（本文件）：
- * - 写作流（用户发送指令 → 流式草稿 → 接受/再生成/丢弃）
- * - 章节预览 / 设定预览卡片渲染（卡片自身负责加载，本 panel 不读文件）
- * - 工具调用卡片渲染骨架（实际 LLM tool dispatch 后续 task 接入）
- *
- * C1 范围外（待后续任务）：
- * - chat.yaml 持久化（C2）
- * - 章节预览触发（show_chapter tool，C3）
- * - 设定预览触发（show_setting tool，C4）
- * - Token 计数顶栏（C5）
- * - tool call dispatch（settings_chat 集成）
- *
- * 不持有 raw setter；不暴露 setMessages 之类。详见主仓库 hook 5 铁律。
+ * Hook 5 铁律：state + reset 同文件、不暴露 raw setter、跨 hook 只传 value。
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import { useFeedback } from "../../hooks/useFeedback";
-import { confirmChapter, getState } from "../../api/engine-client";
+import {
+  confirmChapter,
+  getState,
+  SIMPLE_TOOL_SHOW_CHAPTER,
+  SIMPLE_TOOL_SHOW_SETTING,
+} from "../../api/engine-client";
 import { SimpleChatHistory } from "./SimpleChatHistory";
 import { SimpleChatInput } from "./SimpleChatInput";
 import { useSimpleChat } from "./useSimpleChat";
-import { useSimpleStreaming } from "./useSimpleStreaming";
+import { useSimpleDispatch } from "./useSimpleDispatch";
 import { useContextTokenCount } from "./useContextTokenCount";
 
 interface SimpleChatPanelProps {
@@ -48,14 +47,13 @@ export function SimpleChatPanel({
   const { t } = useTranslation();
   const { showError, showSuccess, showToast } = useFeedback();
   const chat = useSimpleChat(auPath);
-  const streaming = useSimpleStreaming(auPath);
+  const dispatch = useSimpleDispatch(auPath);
 
   const [inputText, setInputText] = useState("");
   const [pendingChapterNum, setPendingChapterNum] = useState<number | null>(null);
   const [acceptingDraftId, setAcceptingDraftId] = useState<string | null>(null);
   const [chapterCount, setChapterCount] = useState(0);
 
-  // AU 切换时清掉本 panel 持有的瞬时状态。chat / streaming 自己内部已 reset。
   useEffect(() => {
     setInputText("");
     setPendingChapterNum(null);
@@ -63,14 +61,12 @@ export function SimpleChatPanel({
     setChapterCount(0);
   }, [auPath]);
 
-  // 加载 state 的 current_chapter（决定下一章号）。简版 MVP：每次 input focus 重读一次。
   const refreshChapterContext = useCallback(async () => {
     try {
       const st = await getState(auPath);
       setPendingChapterNum(st.current_chapter ?? 1);
       setChapterCount(Math.max(0, (st.current_chapter ?? 1) - 1));
     } catch (err) {
-      // 读 state 失败不影响 chat 显示，但我们要让用户感知
       showError(err, t("error_messages.unknown"));
     }
   }, [auPath, showError, t]);
@@ -79,79 +75,118 @@ export function SimpleChatPanel({
     void refreshChapterContext();
   }, [refreshChapterContext]);
 
-  // === 流式发送 ===
-  const startStreamingForDraft = useCallback(
-    (draftId: string, chapterNum: number, userInput: string) => {
-      void streaming.startStreaming(
-        { auPath, chapterNum, userInput },
+  // ===========================================================================
+  // 单次发送：dispatch 决定走 write 还是 tool
+  // 关键设计：deferred draft creation —— 等到首个 token 到来才 append draft message。
+  // 如果 LLM 选择 tool 路径就完全不创建草稿，避免一堆"discarded"占位污染对话流。
+  // ===========================================================================
+
+  const startDispatchForUserInput = useCallback(
+    (userInput: string) => {
+      const chapterNum = pendingChapterNum ?? 1;
+      let draftId: string | null = null;
+
+      const ensureDraft = (): string => {
+        if (!draftId) {
+          draftId = chat.appendDraftMessage({ chapterNum });
+        }
+        return draftId;
+      };
+
+      void dispatch.startDispatch(
+        {
+          au_path: auPath,
+          chapter_num: chapterNum,
+          user_input: userInput,
+        },
         {
           onToken: (chunk) => {
-            chat.appendDraftChunk(draftId, chunk);
+            const id = ensureDraft();
+            chat.appendDraftChunk(id, chunk);
           },
-          onDone: (data) => {
-            chat.setDraftContent(draftId, data.full_text);
-            if (data.draft_label) {
-              chat.setDraftLabel(draftId, data.draft_label);
+          onToolCall: (toolName, toolArgs, _toolCallId) => {
+            if (toolName === SIMPLE_TOOL_SHOW_CHAPTER) {
+              const num = Number(toolArgs.chapter_num);
+              if (Number.isFinite(num) && num > 0) {
+                chat.appendChapterPreviewMessage(num);
+              } else {
+                chat.appendSystemMessage("warning", t("simple.tool.invalidChapterArg", {
+                  defaultValue: "show_chapter 收到非法 chapter_num：{{val}}",
+                  val: String(toolArgs.chapter_num),
+                }));
+              }
+            } else if (toolName === SIMPLE_TOOL_SHOW_SETTING) {
+              const path = String(toolArgs.file_path ?? "");
+              if (path) {
+                chat.appendSettingPreviewMessage(path);
+              } else {
+                chat.appendSystemMessage("warning", t("simple.tool.invalidSettingArg", {
+                  defaultValue: "show_setting 收到空 file_path",
+                }));
+              }
+            } else {
+              // modify_*_file / add_pinned_context / etc → 走 ToolCallCard
+              chat.appendToolCallMessage({ toolName, toolArgs });
             }
-            if (data.generated_with) {
-              chat.setDraftGeneratedWith(draftId, data.generated_with);
+          },
+          onDoneText: (data) => {
+            const id = ensureDraft();
+            chat.setDraftContent(id, data.full_text);
+            if (data.draft_label) chat.setDraftLabel(id, data.draft_label);
+            if (data.generated_with && typeof data.generated_with === "object") {
+              chat.setDraftGeneratedWith(id, data.generated_with as Record<string, unknown>);
             }
-            chat.setDraftStatus(draftId, "pending");
+            chat.setDraftStatus(id, "pending");
+          },
+          onDoneTools: () => {
+            // tool calls 已在 onToolCall 里逐个 append；done_tools 仅作为流结束信号
           },
           onError: (data) => {
-            // 透传引擎结构化 error_code 给 UI 显示，不再被 "STREAM_FAILURE" 吞掉
             const codeSuffix = data.error_code ? `[${data.error_code}] ` : "";
-            chat.setDraftStatus(draftId, "error", {
-              errorMessage: `${codeSuffix}${data.message ?? "unknown"}`,
-            });
+            const message = `${codeSuffix}${data.message ?? "unknown"}`;
+            if (draftId) {
+              chat.setDraftStatus(draftId, "error", { errorMessage: message });
+            } else {
+              chat.appendSystemMessage("error", message);
+            }
           },
           onCancelled: () => {
-            chat.setDraftStatus(draftId, "discarded");
+            if (draftId) chat.setDraftStatus(draftId, "discarded");
           },
         },
       );
     },
-    [auPath, chat, streaming],
+    [auPath, chat, dispatch, pendingChapterNum, t],
   );
 
   const handleSend = useCallback(() => {
     const text = inputText.trim();
     if (!text) return;
-    if (streaming.isStreaming) return;
+    if (dispatch.isStreaming) return;
     if (acceptingDraftId) return;
 
-    const chapterNum = pendingChapterNum ?? 1;
     chat.appendUserMessage(text);
-    const draftId = chat.appendDraftMessage({ chapterNum });
     setInputText("");
-    startStreamingForDraft(draftId, chapterNum, text);
-  }, [
-    acceptingDraftId,
-    chat,
-    inputText,
-    pendingChapterNum,
-    startStreamingForDraft,
-    streaming.isStreaming,
-  ]);
+    startDispatchForUserInput(text);
+  }, [acceptingDraftId, chat, dispatch.isStreaming, inputText, startDispatchForUserInput]);
 
   const handleCancel = useCallback(() => {
-    streaming.cancelStreaming();
-  }, [streaming]);
+    dispatch.cancelDispatch();
+  }, [dispatch]);
 
-  // === 草稿动作 ===
+  // ===========================================================================
+  // 草稿动作
+  // ===========================================================================
+
   const handleAcceptDraft = useCallback(
     async (messageId: string) => {
       const target = chat.messages.find((m) => m.id === messageId);
       if (!target || target.kind !== "writing-draft") return;
-      // 允许 pending（首次接受）和 error（confirm 失败后重试）两种状态发起。
       if (target.status !== "pending" && target.status !== "error") return;
       setAcceptingDraftId(messageId);
       const draftLabel = target.draftLabel && target.draftLabel !== "?" ? target.draftLabel : "A";
       const draftFileId = `ch${String(target.chapterNum).padStart(4, "0")}_draft_${draftLabel}.md`;
       try {
-        // engine `generate_chapter` 的 done 事件之后，draft 文件已写入到
-        // `.well-known/drafts/`。这里直接拿 draft_label 拼回 draft_id。
-        // content_override 让用户编辑过的草稿（M3 的 mixed provenance）也能走 confirm。
         const result = await confirmChapter(
           auPath,
           target.chapterNum,
@@ -185,7 +220,6 @@ export function SimpleChatPanel({
       const target = chat.messages.find((m) => m.id === draftId);
       if (!target || target.kind !== "writing-draft") return;
 
-      // 找最近一条用户消息作为 instruction。C1 简版策略：取列表中本草稿之前最近的 user message。
       const idx = chat.messages.findIndex((m) => m.id === draftId);
       let lastUserContent = "";
       for (let i = idx - 1; i >= 0; i--) {
@@ -203,15 +237,13 @@ export function SimpleChatPanel({
         return;
       }
 
-      // 当前流若仍在跑，先 cancel；然后把当前草稿标记 discarded，新建一条草稿继续流。
-      if (streaming.isStreaming) {
-        streaming.cancelStreaming();
+      if (dispatch.isStreaming) {
+        dispatch.cancelDispatch();
       }
       chat.setDraftStatus(draftId, "discarded");
-      const newDraftId = chat.appendDraftMessage({ chapterNum: target.chapterNum });
-      startStreamingForDraft(newDraftId, target.chapterNum, lastUserContent);
+      startDispatchForUserInput(lastUserContent);
     },
-    [chat, showToast, startStreamingForDraft, streaming, t],
+    [chat, dispatch, showToast, startDispatchForUserInput, t],
   );
 
   const handleDiscardDraft = useCallback(
@@ -219,17 +251,19 @@ export function SimpleChatPanel({
       const target = chat.messages.find((m) => m.id === draftId);
       if (!target || target.kind !== "writing-draft") return;
       if (target.status === "streaming") {
-        // 流式期点丢弃 = 取消 + 标记
-        streaming.cancelStreaming();
+        dispatch.cancelDispatch();
       }
       chat.setDraftStatus(draftId, "discarded");
     },
-    [chat, streaming],
+    [chat, dispatch],
   );
 
-  // === 工具卡片：占位实现（C1 MVP 不接入实际 settings_chat dispatch） ===
-  // 用 'skipped' + resultNote 替代 'error'，状态为已知占位而非真错误，
-  // 后续接入 settings_chat dispatch 后用户可以一键重跑。
+  // ===========================================================================
+  // 工具卡片：modify_* / add_pinned_context 等的执行栈
+  // 真正集成 settings_chat dispatch（executeTool 复用）是 C2-续 任务；
+  // 当前先用 'skipped' + resultNote 占位。
+  // ===========================================================================
+
   const handleConfirmTool = useCallback(
     (messageId: string) => {
       chat.setToolCallStatus(messageId, "skipped", {
@@ -249,9 +283,9 @@ export function SimpleChatPanel({
     [chat],
   );
 
-  const globalBusy = streaming.isStreaming || acceptingDraftId !== null;
+  const globalBusy = dispatch.isStreaming || acceptingDraftId !== null;
 
-  // C5: token 估算。auPath 切换 / chapterCount 变化（接受后）触发重算，防抖 500ms。
+  // C5: token 估算。chapterCount 变化（接受后）触发重算。
   const tokenCount = useContextTokenCount(auPath, chapterCount);
 
   const headerText = useMemo(() => {
@@ -313,7 +347,7 @@ export function SimpleChatPanel({
           messages={chat.messages}
           auPath={auPath}
           fandomPath={fandomPath}
-          isStreaming={streaming.isStreaming}
+          isStreaming={dispatch.isStreaming}
           globalBusy={globalBusy}
           onAcceptDraft={(id) => void handleAcceptDraft(id)}
           onRegenerateDraft={handleRegenerateDraft}
@@ -329,7 +363,7 @@ export function SimpleChatPanel({
         value={inputText}
         onChange={setInputText}
         onSend={handleSend}
-        isStreaming={streaming.isStreaming}
+        isStreaming={dispatch.isStreaming}
         onCancelStreaming={handleCancel}
         busy={globalBusy}
       />

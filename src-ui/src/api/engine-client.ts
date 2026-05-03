@@ -119,6 +119,8 @@ export {
 export { listChapters, getChapter, getChapterContent, confirmChapter, undoChapter, updateChapterTitle, resolveDirtyChapter, updateChapterContent } from "./engine-chapters";
 export { getSimpleChat, saveSimpleChat, clearSimpleChat, type SimpleChatFile, type SimpleChatMessageEnvelope } from "./engine-simple-chat";
 export { estimateSimpleContextTokens, type SimpleContextTokenEstimate } from "./engine-tokens";
+export { dispatchSimpleChat, type SimpleChatEvent, type DispatchSimpleChatParams } from "./engine-simple-dispatch";
+export { SIMPLE_TOOL_SHOW_CHAPTER, SIMPLE_TOOL_SHOW_SETTING } from "@ficforge/engine";
 export { listDrafts, getDraft, saveDraft, deleteDrafts } from "./engine-drafts";
 export { generateChapter } from "./engine-generate";
 export { listTrash, restoreTrash, permanentDeleteTrash, purgeTrash } from "./engine-trash";

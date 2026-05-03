@@ -204,15 +204,33 @@ export class OpenAICompatibleProvider implements LLMProvider {
           const choices = (chunkData.choices ?? []) as Record<string, unknown>[];
           let deltaText = "";
           let finish: string | null = null;
+          let toolCallDeltas: import("./provider.js").ToolCallChunkDelta[] | undefined;
           if (choices.length > 0) {
             const delta = (choices[0].delta ?? {}) as Record<string, unknown>;
             deltaText = (delta.content as string) ?? "";
             finish = (choices[0].finish_reason as string) ?? null;
+            const rawTcs = delta.tool_calls as
+              | { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }[]
+              | undefined;
+            if (Array.isArray(rawTcs) && rawTcs.length > 0) {
+              toolCallDeltas = rawTcs.map((tc) => ({
+                index: typeof tc.index === "number" ? tc.index : 0,
+                id: tc.id,
+                type: tc.type === "function" ? "function" : undefined,
+                function: tc.function
+                  ? {
+                      name: tc.function.name,
+                      arguments: tc.function.arguments,
+                    }
+                  : undefined,
+              }));
+            }
           }
 
           const usage = chunkData.usage as Record<string, number> | undefined;
           yield {
             delta: deltaText,
+            ...(toolCallDeltas ? { tool_call_deltas: toolCallDeltas } : {}),
             is_final: finish !== null,
             input_tokens: usage?.prompt_tokens ?? null,
             output_tokens: usage?.completion_tokens ?? null,

@@ -226,6 +226,48 @@ const _FANDOM_TOOLS: readonly Record<string, unknown>[] = [
 ] as const;
 
 // ===========================================================================
+// FicForge Lite simple mvp — 查看类工具（不改写状态）
+// ===========================================================================
+
+const _SIMPLE_VIEW_TOOLS: readonly Record<string, unknown>[] = [
+  {
+    type: "function",
+    function: {
+      name: "show_chapter",
+      description: "在对话流中折叠展示一个已确认章节的正文（用户可点击展开）。当用户问'看一下第 N 章' / '展示第 N 章' / '让我看看第 N 章'等查看类需求时调用，不改任何文件。",
+      parameters: {
+        type: "object",
+        properties: {
+          chapter_num: {
+            type: "integer",
+            minimum: 1,
+            description: "要查看的章节号，必须是已确认的章节（用户的当前章节-1 或更小）",
+          },
+        },
+        required: ["chapter_num"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "show_setting",
+      description: "在对话流中折叠展示一个设定文件的正文（用户可点击展开）。当用户问'看一下角色 Alice' / '展示设定 X' / '让我看看世界观'等查看类需求时调用，不改任何文件。",
+      parameters: {
+        type: "object",
+        properties: {
+          file_path: {
+            type: "string",
+            description: "设定文件的相对路径，格式为 '{category}/{filename}.md'。category 取值：'characters' / 'worldbuilding'（AU 层）或 'core_characters' / 'core_worldbuilding'（Fandom 层）。例：'characters/Alice.md' / 'worldbuilding/Magic.md'",
+          },
+        },
+        required: ["file_path"],
+      },
+    },
+  },
+] as const;
+
+// ===========================================================================
 // 公共接口
 // ===========================================================================
 
@@ -234,6 +276,9 @@ export function get_tools_for_mode(mode: string): Record<string, unknown>[] {
     return [..._AU_TOOLS];
   } else if (mode === "fandom") {
     return [..._FANDOM_TOOLS];
+  } else if (mode === "simple") {
+    // FicForge Lite: AU 全部修改工具 + 2 个查看类工具
+    return [..._AU_TOOLS, ..._SIMPLE_VIEW_TOOLS];
   } else {
     throw new Error(`不支持的设定模式: ${mode}`);
   }

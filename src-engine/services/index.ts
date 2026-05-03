@@ -36,6 +36,15 @@ export {
 export type { SimpleContextTokenEstimate, EstimateSimpleContextParams } from "./estimate_simple_tokens.js";
 export { estimate_simple_context_tokens } from "./estimate_simple_tokens.js";
 
+// FicForge Lite simple_chat dispatch — 单次 LLM streaming + tools 同时支持
+// 写章节 / show_chapter / show_setting / modify_*_file 等
+export type { SimpleChatEvent, SimpleChatDispatchParams } from "./simple_chat_dispatch.js";
+export {
+  dispatch_simple_chat,
+  SIMPLE_TOOL_SHOW_CHAPTER,
+  SIMPLE_TOOL_SHOW_SETTING,
+} from "./simple_chat_dispatch.js";
+
 // RAG Retrieval
 export {
   build_active_chars,
