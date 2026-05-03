@@ -32,6 +32,10 @@ export {
   build_system_prompt,
 } from "./context_assembler.js";
 
+// FicForge Lite simple_assembler 的轻量 token 估算入口（C5 顶栏 badge）
+export type { SimpleContextTokenEstimate, EstimateSimpleContextParams } from "./estimate_simple_tokens.js";
+export { estimate_simple_context_tokens } from "./estimate_simple_tokens.js";
+
 // RAG Retrieval
 export {
   build_active_chars,

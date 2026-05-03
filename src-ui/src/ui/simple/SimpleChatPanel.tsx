@@ -29,6 +29,7 @@ import { SimpleChatHistory } from "./SimpleChatHistory";
 import { SimpleChatInput } from "./SimpleChatInput";
 import { useSimpleChat } from "./useSimpleChat";
 import { useSimpleStreaming } from "./useSimpleStreaming";
+import { useContextTokenCount } from "./useContextTokenCount";
 
 interface SimpleChatPanelProps {
   auPath: string;
@@ -250,6 +251,9 @@ export function SimpleChatPanel({
 
   const globalBusy = streaming.isStreaming || acceptingDraftId !== null;
 
+  // C5: token 估算。auPath 切换 / chapterCount 变化（接受后）触发重算，防抖 500ms。
+  const tokenCount = useContextTokenCount(auPath, chapterCount);
+
   const headerText = useMemo(() => {
     const chNum = pendingChapterNum ?? 1;
     return t("simple.header.summary", {
@@ -259,15 +263,45 @@ export function SimpleChatPanel({
     });
   }, [chapterCount, pendingChapterNum, t]);
 
+  const tokenBadge = useMemo(() => {
+    const est = tokenCount.estimate;
+    if (!est) return null;
+    const formatThousand = (n: number) =>
+      n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n);
+    const text = `${formatThousand(est.inputTokens)} / ${formatThousand(est.contextWindow)} tokens`;
+    const colorClass =
+      est.level === "over" ? "text-error border-error/40 bg-error/10"
+      : est.level === "warn" ? "text-warning border-warning/40 bg-warning/10"
+      : "text-ink-muted border-rule";
+    const icon = est.level === "over" ? "🚫" : est.level === "warn" ? "⚠️" : "📊";
+    const tooltip = est.level === "over"
+      ? t("simple.header.tokensOver", { defaultValue: "超过模型上限，下次发送可能失败" })
+      : est.level === "warn"
+      ? t("simple.header.tokensWarn", { defaultValue: "接近模型上限" })
+      : "";
+    return (
+      <span
+        className={`flex items-center gap-1 rounded-md border px-2 py-1 text-xs ${colorClass}`}
+        title={tooltip}
+      >
+        <span aria-hidden="true">{icon}</span>
+        {text}
+      </span>
+    );
+  }, [tokenCount.estimate, t]);
+
   return (
     <div className={`flex h-full min-h-0 flex-col bg-background ${className}`}>
       <header className="flex items-center justify-between gap-3 border-b border-black/10 bg-surface px-4 py-3 text-sm dark:border-white/10">
-        <span className="font-semibold text-text">{headerText}</span>
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <span className="truncate font-semibold text-text">{headerText}</span>
+          {tokenBadge}
+        </div>
         {onSwitchToWriter ? (
           <button
             type="button"
             onClick={onSwitchToWriter}
-            className="rounded-md border border-black/10 px-2 py-1 text-xs text-ink-muted hover:bg-surface dark:border-white/10"
+            className="shrink-0 rounded-md border border-black/10 px-2 py-1 text-xs text-ink-muted hover:bg-surface dark:border-white/10"
           >
             {t("simple.header.openWriter", { defaultValue: "📖 章节列表 / 阅读视图" })}
           </button>
