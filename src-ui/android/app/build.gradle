@@ -4,7 +4,7 @@ android {
     namespace = "com.ficforge.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.ficforge.app"
+        applicationId "com.ficforge.simple"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 5

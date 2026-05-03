@@ -1,6 +1,6 @@
 {
-  "appId": "com.ficforge.app",
-  "appName": "FicForge",
+  "appId": "com.ficforge.simple",
+  "appName": "粮坊·简",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"
