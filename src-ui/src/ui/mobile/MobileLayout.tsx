@@ -37,7 +37,7 @@ interface MobileLayoutProps {
 function mapPageToTab(page: WorkspacePage): MobileWorkspaceTab {
   if (page === "au_lore") return "settings";
   if (page === "facts" || page === "settings") return "manage";
-  // 'writer' / 'chat' 都落到 mobile "writer" tab 槽位（内部按 SIMPLE_FEATURES 分流）
+  if (page === "chat") return "chat";
   return "writer";
 }
 
@@ -88,8 +88,14 @@ export function MobileLayout({
       return;
     }
 
+    if (nextTab === "chat") {
+      onClearViewChapter();
+      onNavigate("chat", auPath);
+      return;
+    }
+
     onClearViewChapter();
-    onNavigate(getAuLandingPage(), auPath);
+    onNavigate("writer", auPath);
   };
 
   const { t } = useTranslation();
@@ -138,25 +144,23 @@ export function MobileLayout({
         ) : null}
 
         {activeTab === "writer" ? (
-          // FicForge Lite: 简版默认 mobile "writer" 槽位渲染对话面板；
-          // 完整模式 / 用户从章节列表点单章查看时（activePage='writer'）走 WriterLayout 阅读
-          SIMPLE_FEATURES.simpleAssembler && activePage !== "writer" ? (
-            <SimpleChatPanel
-              auPath={auPath}
-              onSwitchToWriter={() => onNavigate("writer", auPath)}
-            />
-          ) : (
-            <WriterLayout
-              auPath={auPath}
-              onNavigate={(page) => onNavigate(page, auPath)}
-              viewChapter={selectedChapter}
-              onClearViewChapter={onClearViewChapter}
-              onChaptersChanged={onChaptersChanged}
-              {...(SIMPLE_FEATURES.simpleAssembler
-                ? { onSwitchToChat: () => onNavigate("chat", auPath) }
-                : {})}
-            />
-          )
+          <WriterLayout
+            auPath={auPath}
+            onNavigate={(page) => onNavigate(page, auPath)}
+            viewChapter={selectedChapter}
+            onClearViewChapter={onClearViewChapter}
+            onChaptersChanged={onChaptersChanged}
+            {...(SIMPLE_FEATURES.simpleAssembler
+              ? { onSwitchToChat: () => onNavigate("chat", auPath) }
+              : {})}
+          />
+        ) : null}
+
+        {activeTab === "chat" ? (
+          <SimpleChatPanel
+            auPath={auPath}
+            onSwitchToWriter={() => onNavigate("writer", auPath)}
+          />
         ) : null}
 
         {activeTab === "settings" ? (
