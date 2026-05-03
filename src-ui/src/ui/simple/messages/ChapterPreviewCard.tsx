@@ -24,6 +24,8 @@ export function ChapterPreviewCard({
   const mountedRef = useRef(true);
 
   useEffect(() => {
+    // strict-mode 双 mount 修复：必须在 mount 时显式重置 true
+    mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };

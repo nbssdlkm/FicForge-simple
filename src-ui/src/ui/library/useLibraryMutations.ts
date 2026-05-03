@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { createFandom, createAu, deleteFandom, deleteAu } from '../../api/engine-client';
+import { getAuLandingPage } from '../simple/landing';
 
 export type LibraryDeleteTarget = {
   type: 'fandom' | 'au';
@@ -89,7 +90,7 @@ export function useLibraryMutations({
       const createdAu = await createAu(selectedFandom, auName, fandomPath);
       setAuModalOpen(false);
       setNewAuName('');
-      onNavigate('writer', createdAu.path);
+      onNavigate(getAuLandingPage(), createdAu.path);
     } catch (error) {
       onError(error);
     } finally {

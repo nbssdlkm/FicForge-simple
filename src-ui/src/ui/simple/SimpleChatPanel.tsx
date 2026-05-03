@@ -139,11 +139,23 @@ export function SimpleChatPanel({
             chat.setDraftStatus(id, "pending");
           },
           onDoneTools: () => {
-            // tool calls 已在 onToolCall 里逐个 append；done_tools 仅作为流结束信号
+            // tool calls 已在 onToolCall 里逐个 append；done_tools 仅作为流结束信号。
+            // 混合 chunk 防御：若 LLM 先 stream 一段 text 再改主意 emit tool（罕见但
+            // OpenAI 协议允许），ensureDraft 已建过空 draft，要 discard 掉避免它永远
+            // 卡在 streaming 状态污染对话流（v4 盲审 P0-1）。
+            if (draftId) {
+              chat.setDraftStatus(draftId, "discarded");
+            }
           },
           onError: (data) => {
             const codeSuffix = data.error_code ? `[${data.error_code}] ` : "";
-            const message = `${codeSuffix}${data.message ?? "unknown"}`;
+            const partialSuffix = data.partial_draft_label
+              ? t("simple.error.partialSavedAs", {
+                  defaultValue: "（部分草稿已保存为 {{label}}）",
+                  label: data.partial_draft_label,
+                })
+              : "";
+            const message = `${codeSuffix}${data.message ?? "unknown"}${partialSuffix}`;
             if (draftId) {
               chat.setDraftStatus(draftId, "error", { errorMessage: message });
             } else {

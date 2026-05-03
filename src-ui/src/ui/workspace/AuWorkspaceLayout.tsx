@@ -186,13 +186,9 @@ function AuWorkspaceLayoutInner({ activeTab, auPath, onNavigate }: Props) {
   })() : null;
 
   if (isMobile) {
-    // FicForge Lite: 'chat' tab 暂未接入 MobileLayout（E1 真机测试时再补），
-    // 移动端访问 'chat' 时降级到 writer 阅读视图，避免 type cast 崩溃。
-    const mobileActivePage = (activeTab === 'chat' ? 'writer' : activeTab) as
-      'writer' | 'facts' | 'au_lore' | 'settings';
     return (
       <MobileLayout
-        activePage={mobileActivePage}
+        activePage={activeTab as 'writer' | 'chat' | 'facts' | 'au_lore' | 'settings'}
         auPath={auPath}
         auName={auName}
         chapters={chapters}

@@ -89,7 +89,10 @@ function applyToolDelta(buffers: Map<number, ToolBuffer>, delta: ToolCallChunkDe
     buffers.set(delta.index, buf);
   }
   if (delta.id) buf.id = delta.id;
-  if (delta.function?.name) buf.name += delta.function.name;
+  // OpenAI 协议：name 只在首 chunk 给完整值，后续 chunks 不带 name 字段。
+  // 用 `=` 而不是 `+=` 防御非标 implementation 在每个 chunk 都重发 name 时拼出
+  // "show_chaptershow_chapter"（v4 盲审 P1-4）。
+  if (delta.function?.name) buf.name = delta.function.name;
   if (delta.function?.arguments) buf.args += delta.function.arguments;
 }
 

@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license text.
 
 import { useCallback, useMemo, useState } from 'react';
+import { getAuLandingPage } from '../simple/landing';
 import { Plus, FileText, Trash2, ArchiveRestore } from 'lucide-react';
 import { Button } from '../shared/Button';
 import { type FandomInfo } from '../../api/engine-client';
@@ -243,7 +244,7 @@ export function LibraryFandomSections({
                         <article
                           onClick={() =>
                             onNavigate(
-                              'writer',
+                              getAuLandingPage(),
                               `${dataDir}/fandoms/${fandom.dir_name}/aus/${au.dir_name}`,
                             )
                           }

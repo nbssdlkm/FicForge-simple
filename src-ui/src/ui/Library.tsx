@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license text.
 
 import { useEffect, useMemo, useState } from 'react';
+import { getAuLandingPage } from './simple/landing';
 import { Settings, BookOpen, Trash2, Plus, Import } from 'lucide-react';
 import { Spinner } from "./shared/Spinner";
 import { Button } from './shared/Button';
@@ -68,7 +69,7 @@ function LibraryInner({ onNavigate }: Props) {
     setShowOnboarding(false);
     void loadFandoms().finally(() => {
       if (result?.openAuPath) {
-        onNavigate('writer', result.openAuPath);
+        onNavigate(getAuLandingPage(), result.openAuPath);
       } else if (result?.nextAction === 'open-import') {
         importFlow.openImportPicker();
       } else if (result?.nextAction === 'open-settings') {

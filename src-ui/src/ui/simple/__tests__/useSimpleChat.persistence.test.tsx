@@ -111,7 +111,7 @@ describe("useSimpleChat persistence (C2)", () => {
     expect(lastCall[1]).toHaveLength(3);
   });
 
-  it("load 失败设 loadError，hook 仍可写", async () => {
+  it("load 失败设 loadError；hook 内存可写但**不自动 save**（防止用空 [] 覆盖磁盘）", async () => {
     mockedGet.mockRejectedValue(new Error("disk full"));
     mockedSave.mockResolvedValue();
 
@@ -119,8 +119,12 @@ describe("useSimpleChat persistence (C2)", () => {
     await waitFor(() => expect(result.current.isLoaded).toBe(true));
     expect(result.current.loadError).toBe("disk full");
 
-    act(() => { result.current.appendUserMessage("still works"); });
-    await waitFor(() => expect(mockedSave).toHaveBeenCalledTimes(1), { timeout: 1000 });
+    act(() => { result.current.appendUserMessage("memory-only after load fail"); });
+    // 等过 debounce 200ms 看是否 fire
+    await sleep(400);
+    expect(mockedSave).not.toHaveBeenCalled();
+    // messages 仍在内存
+    expect(result.current.messages).toHaveLength(1);
   });
 
   it("save 失败静默吞掉", async () => {

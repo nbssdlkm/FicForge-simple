@@ -4,16 +4,20 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
+import { SIMPLE_FEATURES } from "@ficforge/engine";
 import type { ChapterInfo } from "../../api/engine-client";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import { ThemeToggle } from "../shared/ThemeToggle";
 import { WriterLayout } from "../writer/WriterLayout";
+import { SimpleChatPanel } from "../simple/SimpleChatPanel";
+import { getAuLandingPage } from "../simple/landing";
 import { BottomNavBar, type MobileWorkspaceTab } from "./BottomNavBar";
 import { MobileChapterList } from "./MobileChapterList";
 import { MobileManageView } from "./MobileManageView";
 import { MobileSettingsView } from "./MobileSettingsView";
 
-type WorkspacePage = "writer" | "facts" | "au_lore" | "settings";
+// FicForge Lite: 'chat' page 复用 mobile 的 writer tab 槽位。完整模式下不会出现。
+type WorkspacePage = "writer" | "chat" | "facts" | "au_lore" | "settings";
 
 interface MobileLayoutProps {
   activePage: WorkspacePage;
@@ -33,6 +37,7 @@ interface MobileLayoutProps {
 function mapPageToTab(page: WorkspacePage): MobileWorkspaceTab {
   if (page === "au_lore") return "settings";
   if (page === "facts" || page === "settings") return "manage";
+  // 'writer' / 'chat' 都落到 mobile "writer" tab 槽位（内部按 SIMPLE_FEATURES 分流）
   return "writer";
 }
 
@@ -84,7 +89,7 @@ export function MobileLayout({
     }
 
     onClearViewChapter();
-    onNavigate("writer", auPath);
+    onNavigate(getAuLandingPage(), auPath);
   };
 
   const { t } = useTranslation();
@@ -119,25 +124,39 @@ export function MobileLayout({
             onSelectChapter={(chapterNum) => {
               onSelectChapter(chapterNum);
               setActiveTab("writer");
+              // 章节选中走 WriterLayout 阅读视图（即便简版默认也是；用户从章节列表
+              // 进单章一般是想"读"那一章，不是"对话"）。
               onNavigate("writer", auPath);
             }}
             onStartWriting={() => {
               onClearViewChapter();
               setActiveTab("writer");
-              onNavigate("writer", auPath);
+              onNavigate(getAuLandingPage(), auPath);
             }}
             onChaptersChanged={onChaptersChanged}
           />
         ) : null}
 
         {activeTab === "writer" ? (
-          <WriterLayout
-            auPath={auPath}
-            onNavigate={(page) => onNavigate(page, auPath)}
-            viewChapter={selectedChapter}
-            onClearViewChapter={onClearViewChapter}
-            onChaptersChanged={onChaptersChanged}
-          />
+          // FicForge Lite: 简版默认 mobile "writer" 槽位渲染对话面板；
+          // 完整模式 / 用户从章节列表点单章查看时（activePage='writer'）走 WriterLayout 阅读
+          SIMPLE_FEATURES.simpleAssembler && activePage !== "writer" ? (
+            <SimpleChatPanel
+              auPath={auPath}
+              onSwitchToWriter={() => onNavigate("writer", auPath)}
+            />
+          ) : (
+            <WriterLayout
+              auPath={auPath}
+              onNavigate={(page) => onNavigate(page, auPath)}
+              viewChapter={selectedChapter}
+              onClearViewChapter={onClearViewChapter}
+              onChaptersChanged={onChaptersChanged}
+              {...(SIMPLE_FEATURES.simpleAssembler
+                ? { onSwitchToChat: () => onNavigate("chat", auPath) }
+                : {})}
+            />
+          )
         ) : null}
 
         {activeTab === "settings" ? (
@@ -152,7 +171,7 @@ export function MobileLayout({
             onNavigateAfterImport={(target) => {
               onClearViewChapter();
               setActiveTab("writer");
-              onNavigate(target, auPath);
+              onNavigate(target === "writer" ? getAuLandingPage() : target, auPath);
             }}
           />
         ) : null}

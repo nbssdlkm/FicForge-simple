@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { createAu } from '../../api/engine-client';
+import { getAuLandingPage } from '../simple/landing';
 
 export type ImportSelectedFandom = { name: string; dir: string } | null;
 
@@ -90,7 +91,7 @@ export function useLibraryImportFlow({
   const handleImportComplete = (target?: string) => {
     const nextAuPath = importAuPath;
     closeImportFlow();
-    onNavigate(target || 'writer', nextAuPath);
+    onNavigate(target || getAuLandingPage(), nextAuPath);
   };
 
   return {

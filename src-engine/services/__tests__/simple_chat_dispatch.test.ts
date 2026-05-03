@@ -180,6 +180,30 @@ describe("dispatch_simple_chat", () => {
     }
   });
 
+  it("name 跨 chunk 重发不重复（applyToolDelta 用 = 而非 += 防御非标实现）", async () => {
+    const adapter = new MockAdapter();
+    const provider = makeStreamProvider([
+      {
+        delta: "",
+        tool_call_deltas: [{ index: 0, id: "x", type: "function", function: { name: "show_chapter", arguments: "" } }],
+        is_final: false, input_tokens: 0, output_tokens: null, finish_reason: null,
+      },
+      // 非标实现把 name 在第二片再发一次（不应该拼成 "show_chaptershow_chapter"）
+      {
+        delta: "",
+        tool_call_deltas: [{ index: 0, function: { name: "show_chapter", arguments: '{"chapter_num":2}' } }],
+        is_final: false, input_tokens: null, output_tokens: null, finish_reason: null,
+      },
+      { delta: "", is_final: true, input_tokens: null, output_tokens: 0, finish_reason: "tool_calls" },
+    ]);
+    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看")));
+    const doneTools = events.find((e) => e.type === "done_tools");
+    expect(doneTools).toBeDefined();
+    if (doneTools && doneTools.type === "done_tools") {
+      expect(doneTools.data.tool_calls[0].function.name).toBe("show_chapter");
+    }
+  });
+
   it("含 content + tool_calls 同 chunk 时（混合），优先走 text 路径（fullText 非空）", async () => {
     const adapter = new MockAdapter();
     const provider = makeStreamProvider([

@@ -109,19 +109,22 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
       });
   }, [auPath]);
 
-  // 防抖保存（仅在加载完成后触发；避免 isLoaded=false 时空 [] 覆盖磁盘内容）。
+  // 防抖保存（仅在加载完成且无 loadError 时触发）。
+  // 关键：loadError 非空时**不 save**——load 失败原因可能是临时（文件锁、权限瞬时拒绝），
+  // 磁盘上其实有内容；自动 save 会用空 [] 覆盖造成静默数据丢失（v4 盲审 P0-2）。
+  // 用户能看到 loadError 提示，但内存里的新消息不入磁盘，等下次成功 load 后再恢复。
   useEffect(() => {
     if (!isLoaded) return;
+    if (loadError !== null) return;
     const targetAuPath = auPathRef.current;
     const timeout = setTimeout(() => {
-      // 再次校验 auPath 没变（短时间内 AU 切换）
       if (auPathRef.current !== targetAuPath) return;
       void saveSimpleChat(targetAuPath, messages as unknown as SimpleChatMessageEnvelope[]).catch(() => {
         // save 失败不阻断 UX；这里静默吞，等 C2 进一步加 toast / banner 兜底
       });
     }, DEBOUNCE_MS);
     return () => clearTimeout(timeout);
-  }, [auPath, isLoaded, messages]);
+  }, [auPath, isLoaded, loadError, messages]);
 
   const appendMessage = useCallback((message: SimpleChatMessage) => {
     setMessages((prev) => [...prev, message]);

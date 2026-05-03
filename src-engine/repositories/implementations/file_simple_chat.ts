@@ -50,10 +50,14 @@ export class FileSimpleChatRepository implements SimpleChatRepository {
     let raw: unknown;
     try {
       raw = yaml.load(text);
-    } catch {
+    } catch (err) {
+      // YAML 损坏时降级到空文件，但日志要可见 —— 否则用户外部编辑器破坏格式后
+      // 对话历史"静默消失"，无任何提示（v4 盲审 P1-6）。
+      console.warn(`[simple_chat] yaml.load failed for ${au_id}: ${(err as Error).message}; serving empty chat`);
       return createSimpleChatFile({ au_path: au_id });
     }
     if (!raw || typeof raw !== "object") {
+      console.warn(`[simple_chat] non-object root in chat.yaml for ${au_id}; serving empty chat`);
       return createSimpleChatFile({ au_path: au_id });
     }
 
