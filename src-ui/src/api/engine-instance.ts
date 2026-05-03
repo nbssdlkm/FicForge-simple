@@ -18,6 +18,7 @@ import {
   FileOpsRepository,
   FileProjectRepository,
   FileSettingsRepository,
+  FileSimpleChatRepository,
   FileStateRepository,
   TrashService,
   RagManager,
@@ -42,6 +43,7 @@ export interface EngineInstance {
     ops: FileOpsRepository;
     project: FileProjectRepository;
     settings: FileSettingsRepository;
+    simpleChat: FileSimpleChatRepository;
     state: FileStateRepository;
   };
   trash: TrashService;
@@ -67,6 +69,7 @@ export function initEngine(adapter: PlatformAdapter, dataDir: string): void {
       ops: new FileOpsRepository(adapter),
       project: new FileProjectRepository(adapter),
       settings: new FileSettingsRepository(adapter, dataDir),
+      simpleChat: new FileSimpleChatRepository(adapter),
       state: new FileStateRepository(adapter),
     },
     trash: new TrashService(adapter),

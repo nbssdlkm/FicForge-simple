@@ -15,6 +15,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getSimpleChat, saveSimpleChat, type SimpleChatMessageEnvelope } from "../../api/engine-client";
 import {
   makeMessageId,
   nowIso,
@@ -30,6 +31,10 @@ import {
 
 export interface UseSimpleChatResult {
   messages: SimpleChatMessage[];
+  /** chat 历史已从 chat.yaml 加载完成（C2 持久化）。加载完前调用方应展示 loading。 */
+  isLoaded: boolean;
+  /** 加载报错（损坏 / 权限）。null 表示无错。 */
+  loadError: string | null;
   /** 添加用户消息，返回 message id。 */
   appendUserMessage: (content: string) => string;
   /** 添加写作草稿消息，初始 status='streaming'。返回 message id。 */
@@ -62,18 +67,61 @@ export interface UseSimpleChatResult {
   clearMessages: () => void;
 }
 
+const DEBOUNCE_MS = 200;
+
 export function useSimpleChat(auPath: string): UseSimpleChatResult {
   const [messages, setMessages] = useState<SimpleChatMessage[]>([]);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const messagesRef = useRef<SimpleChatMessage[]>([]);
+  /** 区分 load token 防止 AU 快速切换时旧 load resolve 覆盖新 AU 的状态。 */
+  const loadTokenRef = useRef(0);
+  /** 区分 save token 同样防 AU 切换后旧 save 串到新 AU。 */
+  const auPathRef = useRef(auPath);
 
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
 
-  // AU 切换 → 清空（铁律 2：state 与 reset 同文件）。
+  useEffect(() => {
+    auPathRef.current = auPath;
+  }, [auPath]);
+
+  // AU 切换：清空 + 异步 load chat.yaml（铁律 2：state 与 reset 同文件）。
   useEffect(() => {
     setMessages([]);
+    setIsLoaded(false);
+    setLoadError(null);
+    const token = ++loadTokenRef.current;
+
+    void getSimpleChat(auPath)
+      .then((file) => {
+        if (loadTokenRef.current !== token) return;
+        // engine envelope → UI discriminated union 直接 cast；engine repo 已校验
+        // id/timestamp/kind 三件套；详细字段不验证（向后兼容旧版 message 形状）。
+        setMessages(file.messages as unknown as SimpleChatMessage[]);
+        setIsLoaded(true);
+      })
+      .catch((err) => {
+        if (loadTokenRef.current !== token) return;
+        setLoadError(err instanceof Error ? err.message : String(err));
+        setIsLoaded(true); // 即便错也允许写新 chat
+      });
   }, [auPath]);
+
+  // 防抖保存（仅在加载完成后触发；避免 isLoaded=false 时空 [] 覆盖磁盘内容）。
+  useEffect(() => {
+    if (!isLoaded) return;
+    const targetAuPath = auPathRef.current;
+    const timeout = setTimeout(() => {
+      // 再次校验 auPath 没变（短时间内 AU 切换）
+      if (auPathRef.current !== targetAuPath) return;
+      void saveSimpleChat(targetAuPath, messages as unknown as SimpleChatMessageEnvelope[]).catch(() => {
+        // save 失败不阻断 UX；这里静默吞，等 C2 进一步加 toast / banner 兜底
+      });
+    }, DEBOUNCE_MS);
+    return () => clearTimeout(timeout);
+  }, [auPath, isLoaded, messages]);
 
   const appendMessage = useCallback((message: SimpleChatMessage) => {
     setMessages((prev) => [...prev, message]);
@@ -284,6 +332,8 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
 
   return {
     messages,
+    isLoaded,
+    loadError,
     appendUserMessage,
     appendDraftMessage,
     appendDraftChunk,

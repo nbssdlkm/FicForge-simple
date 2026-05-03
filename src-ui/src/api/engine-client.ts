@@ -117,6 +117,7 @@ export {
   deletePinned,
 } from "./engine-project";
 export { listChapters, getChapter, getChapterContent, confirmChapter, undoChapter, updateChapterTitle, resolveDirtyChapter, updateChapterContent } from "./engine-chapters";
+export { getSimpleChat, saveSimpleChat, clearSimpleChat, type SimpleChatFile, type SimpleChatMessageEnvelope } from "./engine-simple-chat";
 export { listDrafts, getDraft, saveDraft, deleteDrafts } from "./engine-drafts";
 export { generateChapter } from "./engine-generate";
 export { listTrash, restoreTrash, permanentDeleteTrash, purgeTrash } from "./engine-trash";
