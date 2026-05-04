@@ -2,7 +2,14 @@
 
 > ⚠️ **FORK NOTE**：这是从主仓库 `D:\fanfic-system` fork 出来的简版（FicForge Lite）。
 > - **这个仓库的目的**：作为主 app 未来交互模式（ChatGPT 式对话面板 + 全塞 prompt）的设计原型，验证好后迁回主 app。同时填补 ChatGPT app 闪退期的写作工具空缺。
-> - **下次开新会话第一件事**：**等用户做 e2e 功能验证（桌面 + 真机）**。Simple MVP plan 12 个任务 + Ex Libris design system 对齐 + 续写参数 drawer 改造已全部完成（git log 看最近 commit）。验证重点：(1) drawer 5 控件实际生效（生成时看 dispatch session_llm/session_params 是否传），(2) reader Type 字号入口 desktop/mobile 双端工作 + 与 drawer useKV 同步，(3) drawer 跨 AU 切换 reset 干净，(4) mobile drawer 变 MobileSheet 滑出动画。如发现回归立即 revert 对应 commit。Plan 文件仅作 reference。
+> - **下次开新会话第一件事**：**等用户做 e2e 功能验证（桌面 + 真机）**。Simple MVP plan 12 任务 + Ex Libris design system 对齐 + 续写参数 drawer + **2026-05-04 v4-pro 盲审引出的两个 P0 修复**（partial draft rescue label 时机 / handleConfirmTool 占位接通 6 个 modify tool 真落盘 + undo）已全部完成。验证重点（按优先级）：
+> - **(1) AI 改设定真落盘**（最关键）：让 AI 改 Alice 发色 → 看到 ToolCallCard → 点确认 → 实际看 `characters/Alice.md` 文件 mtime 更新 + 内容改了；frontmatter 守护 `name`/`aliases`/`importance`/`origin_ref` 没被覆盖
+> - **(2) 简版 tool list 物理收紧生效**：让 AI"标记一下 Alice 喜欢喝酒"，验 LLM **不应**调 `add_fact`（schema 已物理移除），可能改成 `modify_character_file` 把内容写进角色文件正文，或者 `add_pinned_context`
+> - **(3) Partial draft rescue 真触发**：模拟网络断（断 wifi 或 kill request） → 已 stream 的几千字应该落盘到 `.well-known/drafts/ch{N}_draft_A.md`，error toast 含 `[DISPATCH_FAILURE] (部分草稿已保存为 A)`
+> - **(4) Undo 真撤销**：confirm modify_character_file → 看 `characters/Alice.md` 改了 → 点撤销卡片按钮 → 文件被删（lore undo）。pinned undo 同理：confirm add_pinned_context → project.yaml `pinned_context` 多一条 → 点撤销 → 那条没了
+> - **(5) drawer / reader / mobile**：drawer 5 控件实际生效（生成时看 dispatch `session_llm`/`session_params` 是否传）；reader Type 字号入口 desktop/mobile 双端工作 + 与 drawer useKV 同步；drawer 跨 AU 切换 reset 干净；mobile drawer 变 MobileSheet 滑出动画
+>
+> 如发现回归立即 revert 对应 commit。**最近 commit**：`9cfb742` (RTL 集成测试) → `9b1b8b7` (tool list 收紧) → `0ad722a` (useSimpleToolExecutor hook + SimpleChatPanel 接入) → `d5122ee` (P0-2 partial rescue label 修复)。决策记录在 [docs/internal/decisions/D-0044-simple-tool-executor-hook.md](docs/internal/decisions/D-0044-simple-tool-executor-hook.md)。
 > - **跟主仓库的关系**：独立 git（`origin` 已 remove），独立 Capacitor APK（appId `com.ficforge.simple`）。主仓库的 PRD/decisions 仍然是 reference（CLAUDE.md 下文保留主仓库内容）。
 > - **简版独有约束**：feature flag 名 `SIMPLE_FEATURES`（在 `src-engine/config/simple_features.ts`），新组件命名 `Simple` 前缀（在 `src-ui/src/ui/simple/`），简版数据走 `~/.codebuddy/models.json` + appId 独立 dataDir。
 > - **Fork 时间**：2026-05-03，fork 自主仓库 commit `c4b0f42`（含同步禁用 commit）。
