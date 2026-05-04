@@ -130,3 +130,29 @@ ref）无法直接 import。
 - 选 A 抽 god → 主仓库回归测试范围超出本次任务
 - 简版 SimpleChatPanel 内联 dispatch → 违反 hook 5 铁律 + 复制 helper
 - 完全不接通 → 用户简版用不了 AI 改设定，commit message 与代码现实矛盾
+
+## P7 双审 follow-ups（2026-05-04）
+
+实施后 v4-pro 跑了两轮独立审查：
+- **P7a 盲审**（不告知已知 P0/P1）：verdict "partial"，挖出 7 个 issue
+- **P7b 针对性审**（聚焦跟主仓库 executeTool 等价性）：verdict "equivalent"，
+  6 tool + 2 undo 路径全部行为等价，0 concerns
+
+P7a 的 7 个 issue 中：
+
+| # | 严重度 | 内容 | 是否简版引入 | 是否修 |
+|---|---|---|---|---|
+| 1 | P1 | `create_character_file` rollback 双失败时遮盖原始 registry error | ❌ 主仓库 SettingsChatPanel:399-407 一字不差 | 暂不修（跟主仓库漂移）|
+| 2 | P2 | `modify_character_file` readLore catch 不区分 ENOENT vs 其他错误 | ❌ 主仓库 :420-423 一字不差 | 暂不修（同上）|
+| 3 | P2 | AU 切换时 in-flight execute 不 abort，可能落盘到错误目录 | ⚠️ 简版未实现 abort，主仓库用 panelContextGuard 处理 | 风险低（panel reset 涵盖）|
+| 4 | P2 | validation/missing/overwrite 用同一 Error 类型，调用方无法区分 | ❌ 主仓库同样 throw new Error | 暂不修 |
+| 5 | P2 | `au` mode 回归测试只断言 count + 3 个名字，未逐一断言 9 个 | ✅ 简版 P2 引入 | **可补**（snapshot / 全量 set）|
+| 6 | P2 | RTL 测试 `as unknown as Awaited<...>` cast 绕过类型检查 | ✅ 简版 P5 引入 | **可补**（satisfies/fixture factory）|
+| 7 | P2 | `modify_*` undoMeta=unsupported，简版可改进真 undo（存 oldContent） | ❌ 主仓库 :432/:473 同样 unsupported | 暂不修（功能扩展）|
+
+**结论**：0 个真 P0；P1 跟主仓库继承不算简版回归；其余 6 个工程改进。
+P7b 确认 hook 跟主仓库 executeTool **行为等价**（仅 `availableCharacterNames`
+构建少 `.trim().filter(Boolean)` 但只影响 `update_core_includes` 分支，已物理移除）。
+
+未来如果要做 polish round：先做 #5 + #6（简版自身引入，零跟主仓库漂移风险），
+其余项视主仓库迁回时间表统一处理。
