@@ -213,10 +213,6 @@ export function SimpleReadingView({ auPath, className = "", viewChapter }: Simpl
       {/* 主区：标题 + 正文 + 编辑 */}
       <main className="flex min-h-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-rule bg-surface px-4 py-3">
-          <span className="inline-flex items-center gap-1 font-mono text-[9px] uppercase tracking-[0.18em] text-gold-bright">
-            <BookOpen size={11} />
-            {t("simple.reader.eyebrow", { defaultValue: "Reading View" })}
-          </span>
           {selectedChapter ? (
             <>
               <span className="font-display text-[13px] font-semibold not-italic text-text">
