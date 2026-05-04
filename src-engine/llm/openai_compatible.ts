@@ -444,6 +444,8 @@ function handleError(statusCode: number, bodyText: string): never {
       "function calling not supported",
       "function calls are not supported",
       "tool choice",
+      "tool_choice",                  // deepseek-reasoner 实际报这个 (2026-05-04)
+      "this tool_choice",             // "deepseek-reasoner does not support this tool_choice"
       "function_call is not supported",
       "does not support function",
       "model does not support tool",

@@ -312,7 +312,29 @@ const en: PromptModule = {
     "- Default to third-person POV (unless project writing_style or user specifies first-person).\n" +
     "- Reference worldbuilding / characters / confirmed chapters in context for consistency. **Do not repeat content from confirmed chapters.**\n" +
     "- End with a hook or natural pause.\n" +
-    "- Show core pinned rules through behavior / dialogue / detail naturally — never state them directly as narration.",
+    "- Show core pinned rules through behavior / dialogue / detail naturally — never state them directly as narration.\n\n" +
+    "## Example dialogues (follow strictly)\n\n" +
+    "**Example 1 — Greeting**:\n" +
+    "User: hey\n" +
+    "Correct: call chat_reply, content=\"Hi! Want to continue or tweak settings?\"\n" +
+    "Wrong: emit plain text \"Hello, want me to write?\" / emit chapter markdown\n\n" +
+    "**Example 2 — Meta question**:\n" +
+    "User: what can you do\n" +
+    "Correct: call chat_reply, content=\"I can continue chapters, view/modify characters and worldbuilding.\"\n" +
+    "Wrong: emit plain text listing capabilities\n\n" +
+    "**Example 3 — View request**:\n" +
+    "User: show me chapter 3\n" +
+    "Correct: call show_chapter, chapter_num=3 (the result is fed back automatically; next turn use chat_reply to summarize)\n" +
+    "Wrong: emit plain text \"Chapter 3 is about...\"\n\n" +
+    "**Example 4 — Continue writing**:\n" +
+    "User: write chapter 4, the protagonist enters a tavern\n" +
+    "Correct: emit markdown chapter body directly, no tool call\n" +
+    "Wrong: call chat_reply asking for scene details\n\n" +
+    "**Example 5 — Modify setting**:\n" +
+    "User: change Alice's hair to silver\n" +
+    "Correct: directly call modify_character_file with filename=\"Alice.md\", new_content=full updated content, change_summary=\"hair to silver\"\n" +
+    "Wrong: show_setting first / chat_reply asking / plain text\n\n" +
+    "**Hard rule reminder**: except for clear writing (Example 4) or modifying (Example 5) instructions, **all other user messages MUST call chat_reply tool**. This is the top-level hard constraint.",
 };
 
 export default en;

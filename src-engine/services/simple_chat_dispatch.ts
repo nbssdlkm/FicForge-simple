@@ -170,6 +170,34 @@ function nextDraftLabel(existingLabels: string[]): string {
 }
 
 /**
+ * 续写意图判据：用户消息含明确续写动词 / 长场景描述 → 续写。
+ *
+ * 用途：dispatch agent loop 的 guard retry —— 若用户消息不像续写指令，但 LLM 在
+ * iter 0 走 text path（finish=stop + hasFullText 无 tool），说明 LLM 偏离了
+ * chat_reply 路径（v4-pro C-2 review 诊断的 prompt attention dilution + thinking
+ * model bias 联合根因，2026-05-04 真机暴露）。此时 dispatch 注入 hint message
+ * 让 LLM 重试，避免渲染成"章节待确认卡片"误导用户。
+ *
+ * 关键字精确命中（仅明确写作动词）：
+ * - "写" / "续写" / "续" / "继续" / "再写" / "重写" / "下一章" / "下章"
+ * - "主角进" / 类似具体场景动作（暂不加，30+ 字长描述兜底）
+ * 不含：单字"章"（"看第3章"误判）/ "段"（"段子"误判）/ "起"（"哪起"误判）
+ *
+ * 漏判 chitchat → guard retry 兜底（重试 1-2 次后 fallback flush）；
+ * 误判 chitchat 为 writing → 用户看到 writing-draft 卡片，是当前 P0 痛点。
+ */
+const WRITING_INTENT_RE = /写|续|继续|下一章|下章|主角进|场景|开篇/;
+const WRITING_INTENT_LONG_THRESHOLD = 30; // 30+ 字大概率是详细场景描述
+
+function looksLikeWritingIntent(userInput: string): boolean {
+  const trimmed = userInput.trim();
+  if (trimmed.length === 0) return false;
+  if (WRITING_INTENT_RE.test(trimmed)) return true;
+  if (trimmed.length >= WRITING_INTENT_LONG_THRESHOLD) return true;
+  return false;
+}
+
+/**
  * 解析 LLM 累积出来的 stringified args（OpenAI 协议要求 args 是 JSON 字符串）。
  * 失败 → 空对象（让 validateToolArgs 走 missing fields 路径让 LLM 重试）。
  */
@@ -390,6 +418,13 @@ export async function* dispatch_simple_chat(
     // 后会 push assistant.tool_calls + tool result 进来。
     const internalHistory: Message[] = [...history, userMessage];
 
+    // chat_reply 偏离 guard：若 user_input 不像续写指令，suppress token emit 直到
+    // classify 完成（避免 retry 时已经 stream 的 token 卡在 UI draft），最多重试
+    // MAX_CHAT_REPLY_GUARD_RETRIES 次注入 hint。详见 looksLikeWritingIntent 注释。
+    const isWritingIntent = looksLikeWritingIntent(user_input);
+    let chatReplyGuardCount = 0;
+    const MAX_CHAT_REPLY_GUARD_RETRIES = 2;
+
     for (let iter = 0; iter < SIMPLE_AGENT_MAX_ITER; iter++) {
       // iter 间显式 abort 检查：generateStream 内部 throw AbortError 会被 outer catch
       // 重 throw，但 iter N 完成 → iter N+1 开始之间也要能短路（read-only fetch 后
@@ -406,13 +441,21 @@ export async function* dispatch_simple_chat(
       let outputTokens: number | null = null;
       let finishReason: string | null = null;
 
+      // chat_reply guard token 缓冲：非续写意图时 token 先缓冲不 emit，等 classify
+      // 完成；如果走 text path 且需要 retry，丢弃；如果走 tool path 或最终决定接受
+      // text path（用户可能用单字"嘿"实际想写章节，guard 上限到达后 fallback），
+      // 一次性 flush 给 UI（虽然延迟感稍重但避免 UI 看到部分草稿）。
+      const suppressTokens = !isWritingIntent;
+      const bufferedTokens: string[] = [];
+
       const messages: Message[] = [systemMessage, ...internalHistory];
 
       // 注：forced tool_choice 路径（shouldForceChatReply）暂时禁用 ——
       // DeepSeek-reasoner API 直接拒收非 "auto" 的 tool_choice（"does not support
       // this tool_choice"，2026-05-04 真机复现）。仅当模型支持 forced function
       // call 时才能启用，留待 provider capability 探测层落地后再开。
-      // 当前依赖 prompt 硬约束 + chat_reply tool description 引导 LLM 不走偏。
+      // 当前依赖 prompt 硬约束 + chat_reply tool description + post-processing
+      // guard retry（v4-pro C-2 review B-2 LangGraph 标准做法）防偏离。
       const toolChoice: ToolChoice = "auto";
 
       for await (const chunk of provider.generateStream({
@@ -426,7 +469,11 @@ export async function* dispatch_simple_chat(
       })) {
         if (chunk.delta) {
           fullText += chunk.delta;
-          yield { type: "token", data: chunk.delta };
+          if (suppressTokens) {
+            bufferedTokens.push(chunk.delta);
+          } else {
+            yield { type: "token", data: chunk.delta };
+          }
         }
         if (chunk.reasoning_delta) {
           reasoningContent += chunk.reasoning_delta;
@@ -442,6 +489,34 @@ export async function* dispatch_simple_chat(
       const hasFullText = fullText.length > 0;
       const hasTools = toolBuffers.size > 0;
       const forceToolOnly = finishReason === "tool_calls";
+
+      // === chat_reply guard retry（v4-pro C-2 review B-2 LangGraph 标准做法）===
+      // 用户消息不像续写意图 + LLM 走 text path（text 非空 + 无 tool）→ LLM 偏离了
+      // chat_reply 路径，渲染成 writing-draft 卡片误导用户。注入 hint 让 LLM 重试。
+      // suppressTokens 模式下 buffered token 还没 emit 给 UI，retry 直接丢弃即可。
+      if (
+        suppressTokens &&
+        !forceToolOnly &&
+        hasFullText &&
+        !hasTools &&
+        chatReplyGuardCount < MAX_CHAT_REPLY_GUARD_RETRIES
+      ) {
+        chatReplyGuardCount++;
+        console.warn(
+          `[dispatch_simple_chat iter=${iter}] chat_reply 偏离 guard #${chatReplyGuardCount}：` +
+          `LLM 走了 text path 但 user_input 不像续写指令；丢弃 ${fullText.length} chars buffered，` +
+          `注入 hint 重试。`,
+        );
+        // 注入 user-role hint（thinking 模型对 user-role 指令权重 > system message middle 段）
+        internalHistory.push({
+          role: "user",
+          content: language === "en"
+            ? "[system note] You replied with plain text but the user message was not a writing instruction. Please use the chat_reply tool to respond (put your reply in the content field)."
+            : "[系统提示] 你刚才用纯文本回复了，但用户消息不是续写指令。请改用 chat_reply tool 重新回复（把要说的话填在 content 字段）。",
+        });
+        // bufferedTokens 自动作废（每 iter 重新声明）；fullText 也会在下个 iter 重置
+        continue;
+      }
 
       // === 协议异常防御（v4 二次盲审 2026-05-04）—— terminal ===
       if (forceToolOnly && !hasTools) {
@@ -459,6 +534,23 @@ export async function* dispatch_simple_chat(
         return;
       }
       if (!hasFullText && !hasTools) {
+        // 一次性 retry 给模型：可能是 thinking 模型把全部 budget 花在 reasoning 链没
+        // 输出实际 content。注入 hint 让模型简洁回复（v4-pro C-2 review LangGraph
+        // guard 模式）。重试上限到达才 emit error 终结。
+        if (chatReplyGuardCount < MAX_CHAT_REPLY_GUARD_RETRIES) {
+          chatReplyGuardCount++;
+          console.warn(
+            `[dispatch_simple_chat iter=${iter}] EMPTY_RESPONSE guard #${chatReplyGuardCount}：` +
+            `模型返回空响应，注入 hint 让其简洁回复。`,
+          );
+          internalHistory.push({
+            role: "user",
+            content: language === "en"
+              ? "[system note] Your previous response was empty. Please respond with chat_reply tool (concise content) or write the chapter body if applicable."
+              : "[系统提示] 你刚才返回空响应。请用 chat_reply tool 简洁回复，或者如果是续写则直接输出章节正文。",
+          });
+          continue;
+        }
         yield {
           type: "error",
           data: {
@@ -622,6 +714,12 @@ export async function* dispatch_simple_chat(
       const ts = now_utc();
       const emitText = hasFullText;
       const emitTools = hasTools;
+
+      // 走到这里说明 chat_reply guard retry 上限已达 / 已被绕过；如果 suppressTokens
+      // 模式下有 buffered token，flush 给 UI 让 done_text 之前 chunks 可见。
+      if (suppressTokens && emitText && bufferedTokens.length > 0) {
+        for (const t of bufferedTokens) yield { type: "token", data: t };
+      }
 
       if (emitText) {
         const gw = createGeneratedWith({
