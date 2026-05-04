@@ -53,8 +53,17 @@ export interface UseSimpleChatResult {
   markDraftAccepted: (id: string, revision: number) => void;
   /** 添加 tool call 消息（status='pending'）。 */
   appendToolCallMessage: (init: { toolName: string; toolArgs: Record<string, unknown> }) => string;
-  /** 修改 tool call 状态。 */
-  setToolCallStatus: (id: string, status: ToolCallStatus, opts?: { resultNote?: string; errorMessage?: string }) => void;
+  /** 修改 tool call 状态；可一并写入 resultNote / errorMessage / undoMeta。
+   * undoMeta=null 等同 unset；undoMeta=undefined 表示不变（向后兼容）。 */
+  setToolCallStatus: (
+    id: string,
+    status: ToolCallStatus,
+    opts?: {
+      resultNote?: string;
+      errorMessage?: string;
+      undoMeta?: import("../shared/settings-chat/types").ToolUndoMeta | null;
+    },
+  ) => void;
   /** 添加章节预览消息。 */
   appendChapterPreviewMessage: (chapterNum: number) => string;
   /** 添加设定预览消息。 */
@@ -258,7 +267,15 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
   );
 
   const setToolCallStatus = useCallback(
-    (id: string, status: ToolCallStatus, opts?: { resultNote?: string; errorMessage?: string }) => {
+    (
+      id: string,
+      status: ToolCallStatus,
+      opts?: {
+        resultNote?: string;
+        errorMessage?: string;
+        undoMeta?: import("../shared/settings-chat/types").ToolUndoMeta | null;
+      },
+    ) => {
       updateMessage(id, (prev) => {
         if (prev.kind !== "tool-call") return prev;
         return {
@@ -266,6 +283,7 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
           status,
           ...(opts?.resultNote !== undefined ? { resultNote: opts.resultNote } : {}),
           ...(opts?.errorMessage !== undefined ? { errorMessage: opts.errorMessage } : {}),
+          ...(opts?.undoMeta !== undefined ? { undoMeta: opts.undoMeta } : {}),
         };
       });
     },

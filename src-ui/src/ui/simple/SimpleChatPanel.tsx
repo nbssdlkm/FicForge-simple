@@ -37,6 +37,7 @@ import { SimpleChatInput } from "./SimpleChatInput";
 import { useSimpleChat } from "./useSimpleChat";
 import { useSimpleDispatch } from "./useSimpleDispatch";
 import { useContextTokenCount } from "./useContextTokenCount";
+import { useSimpleToolExecutor } from "./useSimpleToolExecutor";
 
 interface SimpleChatPanelProps {
   auPath: string;
@@ -57,10 +58,13 @@ export function SimpleChatPanel({
   const [inputText, setInputText] = useState("");
   const [pendingChapterNum, setPendingChapterNum] = useState<number | null>(null);
   const [acceptingDraftId, setAcceptingDraftId] = useState<string | null>(null);
+  const [executingToolId, setExecutingToolId] = useState<string | null>(null);
   const [chapterCount, setChapterCount] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [projectInfo, setProjectInfo] = useState<WriterProjectContext | null>(null);
   const [settingsInfo, setSettingsInfo] = useState<WriterSessionConfig | null>(null);
+
+  const toolExecutor = useSimpleToolExecutor({ auPath });
 
   const [fontSizeStr, setFontSizeKV] = useKV("ficforge.fontSize", "18");
   const [lineHeightStr, setLineHeightKV] = useKV("ficforge.lineHeight", "1.8");
@@ -71,6 +75,7 @@ export function SimpleChatPanel({
     setInputText("");
     setPendingChapterNum(null);
     setAcceptingDraftId(null);
+    setExecutingToolId(null);
     setChapterCount(0);
     setDrawerOpen(false);
     setProjectInfo(null);
@@ -304,31 +309,85 @@ export function SimpleChatPanel({
   );
 
   // ===========================================================================
-  // 工具卡片：modify_* / add_pinned_context 等的执行栈
-  // 真正集成 settings_chat dispatch（executeTool 复用）是 C2-续 任务；
-  // 当前先用 'skipped' + resultNote 占位。
+  // 工具卡片：modify_* / add_pinned_context / update_writing_style 等
+  //
+  // 复用 useSimpleToolExecutor hook（其内部 dispatch 到主仓库已实现的 saveLore /
+  // addPinned / saveProjectWritingStyle 等 API + frontmatter 守护 + cast_registry
+  // rollback 等）。验证 / 防覆盖 / 防重复全在 hook 里，error 已 i18n 化直接展示。
   // ===========================================================================
 
   const handleConfirmTool = useCallback(
-    (messageId: string) => {
-      chat.setToolCallStatus(messageId, "skipped", {
-        resultNote: t("simple.toolCard.notWired", {
-          defaultValue: "工具调用集成尚未接入（计划在后续任务）",
-        }),
-      });
+    async (messageId: string) => {
+      const target = chat.messages.find((m) => m.id === messageId);
+      if (!target || target.kind !== "tool-call") return;
+      if (target.status !== "pending" && target.status !== "error") return;
+      if (executingToolId) return;
+
+      setExecutingToolId(messageId);
+      try {
+        const result = await toolExecutor.execute(target.toolName, target.toolArgs);
+        chat.setToolCallStatus(messageId, "confirmed", {
+          resultNote: result.resultNote,
+          undoMeta: result.undoMeta,
+          errorMessage: undefined,
+        });
+        if (result.warningMessage) {
+          showToast(result.warningMessage, "warning");
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        chat.setToolCallStatus(messageId, "error", { errorMessage: message });
+        showError(err, t("error_messages.unknown"));
+      } finally {
+        setExecutingToolId(null);
+      }
     },
-    [chat, t],
+    [chat, executingToolId, showError, showToast, t, toolExecutor],
   );
+
   const handleSkipTool = useCallback(
     (messageId: string) => chat.setToolCallStatus(messageId, "skipped"),
     [chat],
   );
+
   const handleUndoTool = useCallback(
-    (messageId: string) => chat.setToolCallStatus(messageId, "undone"),
-    [chat],
+    async (messageId: string) => {
+      const target = chat.messages.find((m) => m.id === messageId);
+      if (!target || target.kind !== "tool-call") return;
+      if (target.status !== "confirmed") return;
+      if (!target.undoMeta || target.undoMeta.kind === "unsupported") {
+        // modify_* 主仓库也不支持 undo，温和提示
+        showToast(
+          t("simple.toolCard.undoUnsupported", {
+            defaultValue: "此操作不支持撤销",
+          }),
+          "warning",
+        );
+        return;
+      }
+      if (executingToolId) return;
+
+      setExecutingToolId(messageId);
+      try {
+        const result = await toolExecutor.undo(target.undoMeta);
+        chat.setToolCallStatus(messageId, "undone", {
+          resultNote: result.resultNote,
+          undoMeta: null,
+          errorMessage: undefined,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        chat.setToolCallStatus(messageId, "error", { errorMessage: message });
+        showError(err, t("error_messages.unknown"));
+      } finally {
+        setExecutingToolId(null);
+      }
+    },
+    [chat, executingToolId, showError, showToast, t, toolExecutor],
   );
 
-  const globalBusy = dispatch.isStreaming || acceptingDraftId !== null;
+  const globalBusy =
+    dispatch.isStreaming || acceptingDraftId !== null || executingToolId !== null;
 
   // C5: token 估算。chapterCount 变化（接受后）触发重算。
   const tokenCount = useContextTokenCount(auPath, chapterCount);

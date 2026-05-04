@@ -69,6 +69,12 @@ export interface SimpleToolCallMessage {
   status: ToolCallStatus;
   resultNote?: string;
   errorMessage?: string;
+  /**
+   * confirm 后落盘，用于"撤销"按钮还原。lore 类型记 category+filename 删文件；
+   * pinned 记 index+content 删 pinned；其他 tool（modify_*）当前主仓库也只能
+   * "unsupported"，简版同步。chat.yaml 持久化向后兼容：旧消息无此字段读出 undefined。
+   */
+  undoMeta?: import("../shared/settings-chat/types").ToolUndoMeta | null;
 }
 
 export interface SimpleChapterPreviewMessage {
