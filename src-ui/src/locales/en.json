@@ -1274,6 +1274,9 @@
   "simple": {
     "thinking": {
       "label": "AI thinking\u2026"
+    },
+    "tool": {
+      "invalidChatReplyArg": "chat_reply received empty content"
     }
   }
 }

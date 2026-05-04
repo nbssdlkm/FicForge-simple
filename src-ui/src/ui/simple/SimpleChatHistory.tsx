@@ -7,6 +7,7 @@ import { BookOpen, FileText, Pencil, PenSquare } from "lucide-react";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import type { SimpleChatMessage } from "./types";
 import { UserMessage } from "./messages/UserMessage";
+import { AssistantMessage } from "./messages/AssistantMessage";
 import { SystemMessage } from "./messages/SystemMessage";
 import { WritingDraftCard } from "./messages/WritingDraftCard";
 import { ToolCallCard } from "./messages/ToolCallCard";
@@ -125,6 +126,8 @@ export function SimpleChatHistory({
           switch (message.kind) {
             case "user":
               return <UserMessage key={message.id} message={message} />;
+            case "assistant":
+              return <AssistantMessage key={message.id} message={message} />;
             case "system":
               return <SystemMessage key={message.id} message={message} />;
             case "writing-draft":

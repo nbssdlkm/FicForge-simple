@@ -24,6 +24,12 @@ export interface DispatchSimpleChatParams {
   au_path: string;
   chapter_num: number;
   user_input: string;
+  /**
+   * 多轮对话历史（OpenAI 格式 user/assistant alternating）。前端用
+   * chatToOpenAIMessages helper 把 SimpleChatMessage[] 转过来传过来。
+   * 简版"全塞"哲学：不截取不简化，让 LLM 看到完整对话连续性。空数组 = 首轮。
+   */
+  history?: { role: "user" | "assistant" | "system" | "tool"; content: string }[];
   session_llm?: Record<string, string> | null;
   session_params?: Record<string, number> | null;
 }
@@ -58,6 +64,7 @@ export async function* dispatchSimpleChat(
     au_id: params.au_path,
     chapter_num: params.chapter_num,
     user_input: params.user_input,
+    history: params.history ?? [],
     session_llm: params.session_llm ?? null,
     session_params: params.session_params ?? null,
     project: proj,

@@ -11,6 +11,7 @@
 
 export type SimpleMessageKind =
   | "user"
+  | "assistant"
   | "writing-draft"
   | "tool-call"
   | "chapter-preview"
@@ -38,6 +39,14 @@ export interface SimpleUserMessage {
   id: string;
   kind: "user";
   timestamp: string;
+  content: string;
+}
+
+export interface SimpleAssistantMessage {
+  id: string;
+  kind: "assistant";
+  timestamp: string;
+  /** AI chat_reply tool 返回的纯文本回答（闲聊 / 元问题 / 澄清反问）。 */
   content: string;
 }
 
@@ -105,6 +114,7 @@ export interface SimpleSystemMessage {
 
 export type SimpleChatMessage =
   | SimpleUserMessage
+  | SimpleAssistantMessage
   | SimpleWritingDraftMessage
   | SimpleToolCallMessage
   | SimpleChapterPreviewMessage

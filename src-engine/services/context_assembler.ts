@@ -674,11 +674,10 @@ export async function assemble_context_simple(
   const contextWindow = get_context_window(project);
   report.context_window = contextWindow;
 
-  const systemPrompt = build_system_prompt_simple(project, language);
-  const sysTc = _count(systemPrompt, llm);
-  const systemTokens = sysTc.count;
-  report.is_fallback_estimate = sysTc.is_estimate;
-  report.system_tokens = systemTokens;
+  // build_system_prompt_simple 返回简版人设；下面再拼"项目参考资料"段（世界观 +
+  // 角色 + 已确认章节）一起进 system message。这样 chat history 里 user/assistant
+  // 消息可以全塞不重复正文（D-0044 follow-up：多轮对话设计）。
+  const baseSystemPrompt = build_system_prompt_simple(project, language);
 
   // max_tokens — 跟完整模式同公式（D-0039），保留 OUTPUT_RESERVE_CEIL 截断告警。
   const OUTPUT_RESERVE_CEIL = 15_000;
@@ -698,11 +697,15 @@ export async function assemble_context_simple(
   }
   report.max_output_tokens = maxTokens;
 
-  const parts: string[] = [];
+  // === 项目参考资料段：世界观 + 角色 + 已确认章节，拼到 system prompt 后面 ===
+  // 这部分每轮重新生成（最新版），保证 LLM 看到的是当前真实状态。chat history 里
+  // 的 assistant 消息（章节正文 / tool args）虽然也带原文（"全塞"哲学），但 system
+  // 这份是 source of truth，LLM 优先用最新版。
+  const referenceParts: string[] = [];
   const wbInjected: string[] = [];
   const charInjected: string[] = [];
 
-  // 世界观（按 key 字典序，跟完整模式一致便于 round-trip 比较）
+  // 世界观（按 key 字典序）
   if (worldbuilding_files) {
     const wbEntries = Object.entries(worldbuilding_files).sort(([a], [b]) => a.localeCompare(b));
     if (wbEntries.length > 0) {
@@ -710,7 +713,7 @@ export async function assemble_context_simple(
         wbInjected.push(name);
         return `### ${name}\n${content}`;
       });
-      parts.push(P.SECTION_WORLDBUILDING + "\n" + blocks.join("\n\n"));
+      referenceParts.push(P.SECTION_WORLDBUILDING + "\n" + blocks.join("\n\n"));
     }
   }
 
@@ -722,7 +725,7 @@ export async function assemble_context_simple(
         charInjected.push(name);
         return `### ${name}\n${content}`;
       });
-      parts.push(P.SECTION_CHARACTERS + "\n" + blocks.join("\n\n"));
+      referenceParts.push(P.SECTION_CHARACTERS + "\n" + blocks.join("\n\n"));
     }
   }
 
@@ -740,20 +743,24 @@ export async function assemble_context_simple(
         .replace("{title_suffix}", titleSuffix);
       return `${header}\n${ch.content}`;
     });
-    parts.push(P.SIMPLE_SECTION_CONFIRMED_CHAPTERS + "\n" + blocks.join("\n\n"));
+    referenceParts.push(P.SIMPLE_SECTION_CONFIRMED_CHAPTERS + "\n" + blocks.join("\n\n"));
   }
 
-  // 当前指令：简版是对话式 — 不再无条件包"## 请续写"，让 system prompt 里的意图分类
-  // 自己判断（写章节 / show / modify / 闲聊）。CURRENT_STATUS 仍保留，告诉 LLM 现在
-  // 是第几章方便它选 chapter_num。WORD_COUNT_REMINDER 已融进 SIMPLE_CHAT_SYSTEM 的
-  // "续写时的细则"段。
-  const instructionParts: string[] = [];
-  const currentCh = state.current_chapter ?? 1;
-  instructionParts.push(P.CURRENT_STATUS.replace("{current_ch}", String(currentCh)));
-  instructionParts.push(`## 用户消息\n${user_input}`);
-  parts.push(instructionParts.join("\n\n"));
+  // 完整 system prompt = 简版人设 + 项目参考资料
+  const systemPrompt = referenceParts.length > 0
+    ? `${baseSystemPrompt}\n\n---\n\n${referenceParts.join("\n\n")}`
+    : baseSystemPrompt;
+  const sysTc = _count(systemPrompt, llm);
+  const systemTokens = sysTc.count;
+  report.is_fallback_estimate = sysTc.is_estimate;
+  report.system_tokens = systemTokens;
 
-  const userContent = parts.join("\n\n");
+  // === user message：当前用户输入 + 当前章节状态指引 ===
+  // CURRENT_STATUS 告诉 LLM 现在是第几章，方便它选 chapter_num（show_chapter 等）。
+  // user_input 不再包"## 请续写"模板（SIMPLE_CHAT_SYSTEM 已教 LLM 自己判断意图）。
+  const currentCh = state.current_chapter ?? 1;
+  const userContent = `${P.CURRENT_STATUS.replace("{current_ch}", String(currentCh))}\n\n${user_input}`;
+
   const userTokens = _count(userContent, llm).count;
 
   // 简版用 p1_tokens 记整段 user 内容（语义上是"当前指令 + 全部上下文"），其他 p* 留 0。

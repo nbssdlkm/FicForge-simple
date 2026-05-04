@@ -1274,6 +1274,9 @@
   "simple": {
     "thinking": {
       "label": "AI 思考中…"
+    },
+    "tool": {
+      "invalidChatReplyArg": "chat_reply 收到空 content"
     }
   }
 }

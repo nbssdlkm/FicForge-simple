@@ -22,7 +22,7 @@ import type { Settings } from "../domain/settings.js";
 import type { ChapterRepository } from "../repositories/interfaces/chapter.js";
 import type { DraftRepository } from "../repositories/interfaces/draft.js";
 import type { PlatformAdapter } from "../platform/adapter.js";
-import type { LLMProvider, ToolCall, ToolDefinition, ToolCallChunkDelta } from "../llm/provider.js";
+import type { LLMProvider, Message, ToolCall, ToolDefinition, ToolCallChunkDelta } from "../llm/provider.js";
 import { LLMError } from "../llm/provider.js";
 import { create_provider, resolve_llm_config, resolve_llm_params } from "../llm/config_resolver.js";
 import { assemble_context_simple } from "./context_assembler.js";
@@ -55,6 +55,13 @@ export interface SimpleChatDispatchParams {
   au_id: string;
   chapter_num: number;
   user_input: string;
+  /**
+   * 对话历史 messages（OpenAI 多轮格式：user/assistant 交替）。简版"全塞"哲学：
+   * 不截取不简化，章节正文 / tool args 全带，让 LLM 看到完整对话连续性。token
+   * 消耗在对话面板顶部 badge 显示让用户监控。空数组表示首轮（无历史）。
+   * 问题 8 修复（2026-05-04）。
+   */
+  history?: Message[];
   session_llm: Record<string, string> | null;
   session_params: Record<string, number> | null;
   project: Project;
@@ -151,6 +158,7 @@ export async function* dispatch_simple_chat(
 ): AsyncGenerator<SimpleChatEvent> {
   const {
     au_id, chapter_num, user_input,
+    history = [],
     session_llm, session_params,
     project, state, settings,
     chapter_repo, draft_repo, adapter,
@@ -179,7 +187,16 @@ export async function* dispatch_simple_chat(
       chapter_repo, au_id,
       character_files, worldbuilding_files, language,
     );
-    const { messages, max_tokens } = ctx;
+    const { messages: ctxMessages, max_tokens } = ctx;
+
+    // 多轮对话拼装：[system + 项目参考资料] → ...history (user/assistant alternating)
+    // → 当前 user_input。简版"全塞"history 不截取不简化（D-0044 follow-up）。
+    // ctxMessages 由 assemble_context_simple 返回 [system, current_user] 两条。
+    const messages: Message[] = [
+      ctxMessages[0],         // system + 项目参考资料
+      ...history,             // chat 历史（已转 OpenAI 格式，UI 端 chatToOpenAIMessages 转换）
+      ctxMessages[1],         // 当前 user_input
+    ];
 
     const tools = (_tools_override ?? (get_tools_for_mode("simple") as unknown as ToolDefinition[]));
 

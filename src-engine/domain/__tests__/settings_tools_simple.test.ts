@@ -10,7 +10,7 @@ describe("get_tools_for_mode('simple') — 物理收紧 disabled tools", () => {
     expect(names).not.toContain("update_core_includes");
   });
 
-  it("包含 6 个 modify tool + 2 个 view tool（共 8 个）", () => {
+  it("包含 6 modify + 2 view + 1 chat_reply（共 9 个）", () => {
     const tools = get_tools_for_mode("simple");
     const names = tools.map((t) => (t as { function: { name: string } }).function.name);
     expect(names).toContain("create_character_file");
@@ -21,7 +21,8 @@ describe("get_tools_for_mode('simple') — 物理收紧 disabled tools", () => {
     expect(names).toContain("update_writing_style");
     expect(names).toContain("show_chapter");
     expect(names).toContain("show_setting");
-    expect(tools).toHaveLength(8);
+    expect(names).toContain("chat_reply");
+    expect(tools).toHaveLength(9);
   });
 });
 

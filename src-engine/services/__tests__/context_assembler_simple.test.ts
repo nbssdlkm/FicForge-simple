@@ -60,25 +60,28 @@ describe("assemble_context_simple (FicForge Lite)", () => {
     );
 
     expect(result.messages).toHaveLength(2);
+    // 多轮对话设计（D-0044 follow-up）：worldbuilding/characters/chapters 进 system
+    // message（每轮全量最新版）；user message 只含当前 status + user_input。
+    const systemContent = result.messages[0].content;
     const userContent = result.messages[1].content;
 
-    expect(userContent).toContain("## 世界观设定");
-    expect(userContent).toContain("### Magic");
-    expect(userContent).toContain("### Geography");
-    expect(userContent).toContain("源自星火");
-    expect(userContent).toContain("北境冻原");
+    expect(systemContent).toContain("## 世界观设定");
+    expect(systemContent).toContain("### Magic");
+    expect(systemContent).toContain("### Geography");
+    expect(systemContent).toContain("源自星火");
+    expect(systemContent).toContain("北境冻原");
 
-    expect(userContent).toContain("## 人物设定");
-    expect(userContent).toContain("### Alice");
-    expect(userContent).toContain("### Bob");
-    expect(userContent).toContain("红发剑客");
-    expect(userContent).toContain("冰冷的法师");
+    expect(systemContent).toContain("## 人物设定");
+    expect(systemContent).toContain("### Alice");
+    expect(systemContent).toContain("### Bob");
+    expect(systemContent).toContain("红发剑客");
+    expect(systemContent).toContain("冰冷的法师");
 
-    expect(userContent).toContain("## 已写章节");
-    expect(userContent).toContain("### 第 1 章 序章");
-    expect(userContent).toContain("### 第 2 章 邂逅");
-    expect(userContent).toContain("Alice 走进酒馆");
-    expect(userContent).toContain("Alice 与 Bob 相遇");
+    expect(systemContent).toContain("## 已写章节");
+    expect(systemContent).toContain("### 第 1 章 序章");
+    expect(systemContent).toContain("### 第 2 章 邂逅");
+    expect(systemContent).toContain("Alice 走进酒馆");
+    expect(systemContent).toContain("Alice 与 Bob 相遇");
 
     expect(userContent).toContain("写第三章 决斗开始");
   });
@@ -121,11 +124,12 @@ describe("assemble_context_simple (FicForge Lite)", () => {
       null, null, "zh",
     );
 
-    const userContent = result.messages[1].content;
-    expect(userContent).toContain("### 第 1 章 序章");
-    expect(userContent).toContain("### 第 2 章\nch2");
-    expect(userContent).toContain("### 第 3 章\nch3");
-    expect(userContent).not.toContain("### 第 2 章 ");
+    // 多轮对话设计：章节进 system message
+    const systemContent = result.messages[0].content;
+    expect(systemContent).toContain("### 第 1 章 序章");
+    expect(systemContent).toContain("### 第 2 章\nch2");
+    expect(systemContent).toContain("### 第 3 章\nch3");
+    expect(systemContent).not.toContain("### 第 2 章 ");
   });
 
   it("context_summary 含 chapters_injected 数值", async () => {
@@ -216,11 +220,13 @@ describe("assemble_context_simple (FicForge Lite)", () => {
       { Hero: "# Hero" }, null, "zh",
     );
 
+    const systemContent = result.messages[0].content;
     const userContent = result.messages[1].content;
     expect(userContent).toContain("写续集");
-    expect(userContent).toContain("### Hero");
-    expect(userContent).toContain("第一章");
+    expect(systemContent).toContain("### Hero");
+    expect(systemContent).toContain("第一章");
     expect(userContent).not.toContain("RAG 应该被忽略");
+    expect(systemContent).not.toContain("RAG 应该被忽略");
     expect(result.budget_report.truncated_layers).toEqual([]);
   });
 
@@ -240,9 +246,10 @@ describe("assemble_context_simple (FicForge Lite)", () => {
       null, null, "en",
     );
 
+    const systemContent = result.messages[0].content;
     const userContent = result.messages[1].content;
-    expect(userContent).toContain("## Confirmed Chapters");
-    expect(userContent).toContain("### Chapter 1 Prologue");
+    expect(systemContent).toContain("## Confirmed Chapters");
+    expect(systemContent).toContain("### Chapter 1 Prologue");
     expect(userContent).toContain("Write the next scene");
   });
 });

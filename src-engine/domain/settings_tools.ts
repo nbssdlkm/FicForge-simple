@@ -290,6 +290,32 @@ const _SIMPLE_VIEW_TOOLS: readonly Record<string, unknown>[] = [
 ] as const;
 
 // ===========================================================================
+// FicForge Lite simple mvp — chat_reply 闲聊回答工具
+// ===========================================================================
+// 简版是对话式 UI：用户消息可能是续写指令、查看 / 修改设定请求、或元问题 / 闲聊 /
+// 澄清反问。前三种通过 text 路径（章节）/ show_* tool / modify_* tool 表达；
+// 闲聊回答则统一通过 chat_reply tool —— 这样 UI 才能干净区分"AI 是要回答还是
+// 写章节"，避免 text 输出无脑被识别为章节草稿。问题 7 修复（2026-05-04）。
+
+const _SIMPLE_REPLY_TOOL: Record<string, unknown> = {
+  type: "function",
+  function: {
+    name: "chat_reply",
+    description: "向用户输出对话式回答（闲聊 / 元问题 / 澄清反问 / 进度查询等）。当用户的消息不是续写章节、查看 / 修改设定的请求时调用此工具。content 字段填写你要对用户说的话（按用户语言）。不要用此工具输出章节正文 —— 章节正文应直接输出 markdown 文本不调任何工具。",
+    parameters: {
+      type: "object",
+      properties: {
+        content: {
+          type: "string",
+          description: "你要对用户说的话。建议 100-200 字内，平实自然语气。",
+        },
+      },
+      required: ["content"],
+    },
+  },
+};
+
+// ===========================================================================
 // 公共接口
 // ===========================================================================
 
@@ -299,8 +325,8 @@ export function get_tools_for_mode(mode: string): Record<string, unknown>[] {
   } else if (mode === "fandom") {
     return [..._FANDOM_TOOLS];
   } else if (mode === "simple") {
-    // FicForge Lite: 简版有效 AU 修改工具（黑名单过滤后） + 2 个查看类工具
-    return [..._SIMPLE_AU_MODIFY_TOOLS, ..._SIMPLE_VIEW_TOOLS];
+    // FicForge Lite: 简版有效 AU 修改工具（黑名单过滤后） + 2 个查看类工具 + chat_reply
+    return [..._SIMPLE_AU_MODIFY_TOOLS, ..._SIMPLE_VIEW_TOOLS, _SIMPLE_REPLY_TOOL];
   } else {
     throw new Error(`不支持的设定模式: ${mode}`);
   }

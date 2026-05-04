@@ -16,7 +16,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, BarChart3, OctagonAlert, Settings } from "lucide-react";
+import { BarChart3, Settings } from "lucide-react";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import { useFeedback } from "../../hooks/useFeedback";
 import { useKV } from "../../hooks/useKV";
@@ -38,6 +38,7 @@ import { useSimpleChat } from "./useSimpleChat";
 import { useSimpleDispatch } from "./useSimpleDispatch";
 import { useContextTokenCount } from "./useContextTokenCount";
 import { useSimpleToolExecutor } from "./useSimpleToolExecutor";
+import { chatToOpenAIMessages, type OpenAIChatMessage } from "./chat-to-llm";
 
 interface SimpleChatPanelProps {
   auPath: string;
@@ -118,7 +119,7 @@ export function SimpleChatPanel({
   // ===========================================================================
 
   const startDispatchForUserInput = useCallback(
-    (userInput: string) => {
+    (userInput: string, history: OpenAIChatMessage[]) => {
       const chapterNum = pendingChapterNum ?? 1;
       let draftId: string | null = null;
 
@@ -147,6 +148,7 @@ export function SimpleChatPanel({
           au_path: auPath,
           chapter_num: chapterNum,
           user_input: userInput,
+          history,
           session_llm: sessionParams.sessionLlmPayload,
           session_params: { temperature: sessionParams.sessionTemp, top_p: sessionParams.sessionTopP },
         },
@@ -157,7 +159,17 @@ export function SimpleChatPanel({
           },
           onToolCall: (toolName, toolArgs, _toolCallId) => {
             clearThinking();
-            if (toolName === SIMPLE_TOOL_SHOW_CHAPTER) {
+            if (toolName === "chat_reply") {
+              // AI 闲聊回答 — 显示成对话气泡，不进 ToolCallCard
+              const content = String(toolArgs.content ?? "");
+              if (content) {
+                chat.appendAssistantMessage(content);
+              } else {
+                chat.appendSystemMessage("warning", t("simple.tool.invalidChatReplyArg", {
+                  defaultValue: "chat_reply 收到空 content",
+                }));
+              }
+            } else if (toolName === SIMPLE_TOOL_SHOW_CHAPTER) {
               const num = Number(toolArgs.chapter_num);
               if (Number.isFinite(num) && num > 0) {
                 chat.appendChapterPreviewMessage(num);
@@ -232,9 +244,12 @@ export function SimpleChatPanel({
     if (dispatch.isStreaming) return;
     if (acceptingDraftId) return;
 
+    // 转 history 时 chat.messages 还不含当前 user（appendUserMessage 是 setState 异步）。
+    // 简版"全塞"哲学：不截取不简化，token 消耗在顶部 badge 显示让用户监控。
+    const history = chatToOpenAIMessages(chat.messages);
     chat.appendUserMessage(text);
     setInputText("");
-    startDispatchForUserInput(text);
+    startDispatchForUserInput(text, history);
   }, [acceptingDraftId, chat, dispatch.isStreaming, inputText, startDispatchForUserInput]);
 
   const handleCancel = useCallback(() => {
@@ -308,7 +323,12 @@ export function SimpleChatPanel({
         dispatch.cancelDispatch();
       }
       chat.setDraftStatus(draftId, "discarded");
-      startDispatchForUserInput(lastUserContent);
+      // 再生成：用整段历史（含刚被丢弃的 draft，会被 chatToOpenAIMessages 标 [已丢弃]
+      // 让 LLM 知道用户要重写）。setDraftStatus 是 setState 异步，这里读到的还是旧
+      // 数组（含 status="streaming" 或 "pending" 的 draft），但 chat-to-llm 把
+      // streaming 跳过、其他状态加 marker，行为可接受。
+      const history = chatToOpenAIMessages(chat.messages);
+      startDispatchForUserInput(lastUserContent, history);
     },
     [chat, dispatch, showToast, startDispatchForUserInput, t],
   );
@@ -414,23 +434,12 @@ export function SimpleChatPanel({
     if (!est) return null;
     const formatThousand = (n: number) =>
       n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n);
-    const valueText = `${formatThousand(est.inputTokens)} / ${formatThousand(est.contextWindow)}`;
-    const Icon = est.level === "over" ? OctagonAlert : est.level === "warn" ? AlertTriangle : BarChart3;
-    const colorClass =
-      est.level === "over" ? "border-error/50 bg-error/8 text-error"
-      : est.level === "warn" ? "border-warning/50 bg-warning/8 text-warning"
-      : "border-rule bg-surface text-ink-muted";
-    const tooltip = est.level === "over"
-      ? t("simple.header.tokensOver", { defaultValue: "超过模型上限，下次发送可能失败" })
-      : est.level === "warn"
-      ? t("simple.header.tokensWarn", { defaultValue: "接近模型上限" })
-      : "";
+    const valueText = formatThousand(est.inputTokens);
     return (
       <span
-        className={`inline-flex items-baseline gap-1 rounded-full border px-[7px] py-[3px] font-mono text-[9px] uppercase tracking-[0.08em] ${colorClass}`}
-        title={tooltip}
+        className="inline-flex items-baseline gap-1 rounded-full border border-rule bg-surface px-[7px] py-[3px] font-mono text-[9px] uppercase tracking-[0.08em] text-ink-muted"
       >
-        <Icon size={10} className="self-center" />
+        <BarChart3 size={10} className="self-center" />
         <strong className="font-display text-[11px] font-semibold not-italic tracking-normal">
           {valueText}
         </strong>

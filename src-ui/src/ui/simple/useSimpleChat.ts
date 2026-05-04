@@ -19,6 +19,7 @@ import { getSimpleChat, saveSimpleChat, type SimpleChatMessageEnvelope } from ".
 import {
   makeMessageId,
   nowIso,
+  type SimpleAssistantMessage,
   type SimpleChatMessage,
   type SimpleSystemMessage,
   type SimpleToolCallMessage,
@@ -37,6 +38,8 @@ export interface UseSimpleChatResult {
   loadError: string | null;
   /** 添加用户消息，返回 message id。 */
   appendUserMessage: (content: string) => string;
+  /** 添加 AI 闲聊回答消息（chat_reply tool 路径）。 */
+  appendAssistantMessage: (content: string) => string;
   /** 添加写作草稿消息，初始 status='streaming'。返回 message id。 */
   appendDraftMessage: (init: { chapterNum: number; draftLabel?: string }) => string;
   /** streaming 期增量追加 chunk。 */
@@ -155,6 +158,20 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
       const message: SimpleUserMessage = {
         id: makeMessageId(),
         kind: "user",
+        timestamp: nowIso(),
+        content,
+      };
+      appendMessage(message);
+      return message.id;
+    },
+    [appendMessage],
+  );
+
+  const appendAssistantMessage = useCallback(
+    (content: string): string => {
+      const message: SimpleAssistantMessage = {
+        id: makeMessageId(),
+        kind: "assistant",
         timestamp: nowIso(),
         content,
       };
@@ -362,6 +379,7 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
     isLoaded,
     loadError,
     appendUserMessage,
+    appendAssistantMessage,
     appendDraftMessage,
     appendDraftChunk,
     setDraftContent,
