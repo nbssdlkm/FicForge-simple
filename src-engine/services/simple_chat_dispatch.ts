@@ -510,12 +510,38 @@ export async function* dispatch_simple_chat(
         }
         const calls = finalizeToolCalls(toolBuffers);
 
-        // chat_reply 是 terminal —— UI onToolCall 会把 chat_reply 的 content 转成
-        // assistant 消息。LLM 同 batch 混调 chat_reply + 别的 tool 时仍按 terminal
-        // 处理（emit 全部 tool_call + done_tools + return），让 UI 看到完整决策。
+        // chat_reply 是 terminal。LLM 同 batch 混调 chat_reply + read-only 时（实测
+        // 真机出现），需要先 fetch read-only 把 tool_result 配对持久化，再 emit chat_reply
+        // terminal。否则 chat.yaml 会留下 orphan assistant.tool_calls (来自 read-only)
+        // 没有对应 tool message，下一轮 OpenAI 报 400 "insufficient tool messages
+        // following tool_calls message"（真机 2026-05-04 复现）。
         const hasChatReply = calls.some((c) => c.function.name === SIMPLE_TOOL_CHAT_REPLY);
         if (hasChatReply) {
-          for (const c of calls) yield { type: "tool_call", data: c };
+          // Phase A: 先处理 read-only tools（fetch + emit pair）
+          const readOnlyCalls = calls.filter((c) => isReadOnlyTool(c.function.name));
+          for (const c of readOnlyCalls) {
+            if (signal?.aborted) {
+              throw new DOMException("aborted", "AbortError");
+            }
+            yield { type: "tool_call", data: c };
+            const args = parseToolArgs(c.function.arguments);
+            const result = await executeReadTool(c.function.name, args, { au_id, chapter_repo, adapter });
+            if (signal?.aborted) {
+              throw new DOMException("aborted", "AbortError");
+            }
+            yield {
+              type: "tool_result",
+              data: {
+                tool_call_id: c.id,
+                tool_name: c.function.name,
+                content: result.content,
+                ...(result.errorMessage !== undefined ? { error_message: result.errorMessage } : {}),
+              },
+            };
+          }
+          // Phase B: chat_reply (+ any other non-read-only tool, 兜底场景) emit terminal
+          const restCalls = calls.filter((c) => !isReadOnlyTool(c.function.name));
+          for (const c of restCalls) yield { type: "tool_call", data: c };
           yield { type: "done_tools", data: { tool_calls: calls } };
           return;
         }

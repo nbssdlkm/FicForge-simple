@@ -22,7 +22,8 @@ describe("chatToOpenAIMessages", () => {
     expect(out[0]).not.toHaveProperty("tool_calls");
   });
 
-  it("assistant 携 toolCalls → emit role:assistant + 嵌套 OpenAI tool_calls", () => {
+  it("assistant 携 toolCalls + 全部配对的 tool messages → emit role:assistant + 嵌套 OpenAI tool_calls", () => {
+    // 配对完整时正常输出 OpenAI 嵌套 tool_calls 格式。orphan 场景见单独 test。
     const messages: SimpleChatMessage[] = [
       {
         id: "1",
@@ -34,9 +35,25 @@ describe("chatToOpenAIMessages", () => {
           { id: "call_002", name: "show_setting", args: '{"file_path":"characters/Alice.md"}' },
         ],
       },
+      {
+        id: "2",
+        kind: "tool-result",
+        timestamp: "t",
+        toolCallId: "call_001",
+        toolName: "show_chapter",
+        content: "ch5 content",
+      },
+      {
+        id: "3",
+        kind: "tool-result",
+        timestamp: "t",
+        toolCallId: "call_002",
+        toolName: "show_setting",
+        content: "Alice content",
+      },
     ];
     const out = chatToOpenAIMessages(messages);
-    expect(out).toHaveLength(1);
+    expect(out).toHaveLength(3);
     expect(out[0]).toEqual({
       role: "assistant",
       content: "",
@@ -53,6 +70,66 @@ describe("chatToOpenAIMessages", () => {
         },
       ],
     });
+    expect(out[1]).toEqual({ role: "tool", tool_call_id: "call_001", content: "ch5 content" });
+    expect(out[2]).toEqual({ role: "tool", tool_call_id: "call_002", content: "Alice content" });
+  });
+
+  it("orphan assistant.toolCalls（含 tool_calls 但后续 tool messages 不齐）→ 防御性 downgrade 为 plain content（agent MVP 真机 P0 修复 v2）", () => {
+    // dispatch chat_reply terminal 路径混 read-only 时漏 fetch 留下的 orphan。
+    // OpenAI 报 "insufficient tool messages following tool_calls"，chat-to-llm 层防御
+    // downgrade 让 history 仍合法。
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const out = chatToOpenAIMessages([
+        { id: "u", kind: "user", timestamp: "t", content: "看第 5 章和 chat" },
+        {
+          id: "a1",
+          kind: "assistant",
+          timestamp: "t",
+          content: "",
+          toolCalls: [
+            { id: "call_show", name: "show_chapter", args: '{"chapter_num":5}' },
+          ],
+        },
+        // 没 tool-result for call_show（orphan）
+        { id: "a2", kind: "assistant", timestamp: "t", content: "看完了" },
+      ]);
+
+      // assistant.tool_calls 没有匹配 tool message → drop（content="" 也 drop 整条）
+      expect(out).toEqual([
+        { role: "user", content: "看第 5 章和 chat" },
+        { role: "assistant", content: "看完了" },
+      ]);
+
+      expect(warnSpy).toHaveBeenCalled();
+      const warnMsg = String(warnSpy.mock.calls[0]?.[0] ?? "");
+      expect(warnMsg).toContain("orphan assistant.tool_calls");
+      expect(warnMsg).toContain("call_show");
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("orphan assistant.toolCalls 但 content 非空 → downgrade 为 plain content 保留", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const out = chatToOpenAIMessages([
+        {
+          id: "a",
+          kind: "assistant",
+          timestamp: "t",
+          content: "我考虑一下",
+          toolCalls: [
+            { id: "orphan_id", name: "show_chapter", args: '{"chapter_num":1}' },
+          ],
+        },
+      ]);
+      // tool_calls drop 但 content 保留
+      expect(out).toEqual([{ role: "assistant", content: "我考虑一下" }]);
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it("assistant.toolCalls 为空数组时不输出 tool_calls 字段（防空数组污染 history）", () => {

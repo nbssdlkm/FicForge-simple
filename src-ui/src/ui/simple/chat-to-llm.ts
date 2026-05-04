@@ -153,5 +153,51 @@ export function chatToOpenAIMessages(messages: SimpleChatMessage[]): OpenAIChatM
       }
     }
   }
-  return result;
+
+  // 对称防御：drop orphan assistant.tool_calls（即 assistant 含 tool_calls 但后续
+  // 没有匹配的 tool messages）。OpenAI 报 "An assistant message with 'tool_calls'
+  // must be followed by tool messages... insufficient tool messages" 即此情形（真机
+  // 2026-05-04 复现：dispatch chat_reply terminal 路径混 read-only 时漏 fetch 留
+  // orphan）。
+  // 处理：tool_calls 对应的 tool_call_ids 不全配对时，downgrade 该 assistant 消息
+  // 为纯 content；若 content 也空则整体 drop。
+  const cleaned: OpenAIChatMessage[] = [];
+  for (let i = 0; i < result.length; i++) {
+    const m = result[i];
+    if (m.role === "assistant" && m.tool_calls && m.tool_calls.length > 0) {
+      // 收集后续 tool messages 的 tool_call_id（直到遇到非-tool 消息为止；OpenAI
+      // 协议下 tool_calls 后立即跟 N 个 tool messages，再之后是其它 role）
+      const requiredIds = new Set(m.tool_calls.map((tc) => tc.id));
+      const seenIds = new Set<string>();
+      for (let j = i + 1; j < result.length; j++) {
+        const next = result[j];
+        if (next.role !== "tool") break;
+        if (next.tool_call_id) seenIds.add(next.tool_call_id);
+      }
+      const allMatched = [...requiredIds].every((id) => seenIds.has(id));
+      if (allMatched) {
+        cleaned.push(m);
+      } else {
+        const missing = [...requiredIds].filter((id) => !seenIds.has(id));
+        // eslint-disable-next-line no-console
+        console.warn(
+          `[chat-to-llm] orphan assistant.tool_calls dropped: missing tool messages for ids [${missing.join(", ")}]; ` +
+          `downgrading to plain assistant content. This is likely a chat.yaml inconsistency from a previous failed dispatch.`,
+        );
+        // downgrade：保留 content / reasoning_content（如有），丢 tool_calls
+        const downgraded: OpenAIChatMessage = {
+          role: "assistant",
+          content: m.content,
+        };
+        if (m.reasoning_content !== undefined) downgraded.reasoning_content = m.reasoning_content;
+        if (downgraded.content || downgraded.reasoning_content) {
+          cleaned.push(downgraded);
+        }
+        // content + reasoning 都空 → 整体 drop（避免 OpenAI 拒空 assistant）
+      }
+    } else {
+      cleaned.push(m);
+    }
+  }
+  return cleaned;
 }
