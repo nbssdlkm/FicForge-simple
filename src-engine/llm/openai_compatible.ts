@@ -429,8 +429,26 @@ function handleError(statusCode: number, bodyText: string): never {
     if (["safety", "flagged", "content_filter"].some((k) => lower.includes(k))) {
       throw new LLMError("content_filtered", "生成被模型安全策略拦截", ["modify_input", "switch_model"], statusCode);
     }
-    // tool calling 不兼容
-    if (["tool", "function_call", "functions", "not support"].some((k) => lower.includes(k))) {
+    // tool calling 不兼容 —— 关键字过宽 false positive 修复（2026-05-04 真机回归）：
+    // 旧版任何含 "tool" 子串的 400 错误都被误判，包括 "tool_call_id mismatch" /
+    // "tool result not found" 等正常 agent loop 协议错。改为要求 "tool" 必须配上
+    // 显著词（calling / support / unsupported / not allowed），其它含 tool 关键词
+    // 的错误回落到默认分支显示原始 detail 让用户能看到真错。
+    const toolUnsupportedPhrases = [
+      "tool calling",
+      "tool_calling",
+      "tool calls are not supported",
+      "tool calls not supported",
+      "tools are not supported",
+      "tools not supported",
+      "function calling not supported",
+      "function calls are not supported",
+      "tool choice",
+      "function_call is not supported",
+      "does not support function",
+      "model does not support tool",
+    ];
+    if (toolUnsupportedPhrases.some((p) => lower.includes(p))) {
       throw new LLMError("tools_unsupported", "当前模型不支持 tool calling", ["retry"], 400);
     }
   }
