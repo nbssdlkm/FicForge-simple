@@ -157,6 +157,28 @@ const _AU_TOOLS: readonly Record<string, unknown>[] = [
 ] as const;
 
 // ===========================================================================
+// FicForge Lite simple mvp — 简版 disabled tool 黑名单
+// ===========================================================================
+// 简版 assemble_context_simple 不读 facts / core_always_include，feature flag 也
+// 关闭了 facts extraction，所以这三个 tool 即便 LLM 调用、UI 接通 executor 也是
+// 死操作。从 simple tool list 物理移除（schema 层），LLM 看不到就不会调。
+// 单一真相源：黑名单一处定义，简版任何路径引用都从这里 import。
+
+const SIMPLE_DISABLED_TOOLS: ReadonlySet<string> = new Set([
+  "add_fact",
+  "modify_fact",
+  "update_core_includes",
+]);
+
+const _SIMPLE_AU_MODIFY_TOOLS: readonly Record<string, unknown>[] = _AU_TOOLS.filter(
+  (tool) => {
+    const fn = (tool as { function?: { name?: string } }).function;
+    const name = fn?.name ?? "";
+    return !SIMPLE_DISABLED_TOOLS.has(name);
+  },
+);
+
+// ===========================================================================
 // Fandom 设定模式 — 4 个 tool
 // ===========================================================================
 
@@ -277,8 +299,8 @@ export function get_tools_for_mode(mode: string): Record<string, unknown>[] {
   } else if (mode === "fandom") {
     return [..._FANDOM_TOOLS];
   } else if (mode === "simple") {
-    // FicForge Lite: AU 全部修改工具 + 2 个查看类工具
-    return [..._AU_TOOLS, ..._SIMPLE_VIEW_TOOLS];
+    // FicForge Lite: 简版有效 AU 修改工具（黑名单过滤后） + 2 个查看类工具
+    return [..._SIMPLE_AU_MODIFY_TOOLS, ..._SIMPLE_VIEW_TOOLS];
   } else {
     throw new Error(`不支持的设定模式: ${mode}`);
   }
