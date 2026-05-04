@@ -183,6 +183,13 @@ export async function* dispatch_simple_chat(
 
     const tools = (_tools_override ?? (get_tools_for_mode("simple") as unknown as ToolDefinition[]));
 
+    // partial rescue 安全网：label 必须在 streaming 前分配，否则 catch 路径
+    // `if (fullText && label)` 永远为 false（label 仍是 ""）→ 已 stream 的部分文本
+    // 静默丢失。tool 路径用不到 label 但提前分配是幂等的（下次 text 路径再 list
+    // 看不到该 label 落盘，仍会算回同一个 letter）。v4 盲审 2026-05-04 P0-2。
+    const existingDrafts = await draft_repo.list_by_chapter(au_id, chapter_num);
+    label = nextDraftLabel(existingDrafts.map((d) => d.variant));
+
     let inputTokens = 0;
     let outputTokens: number | null = null;
     let finishReason: string | null = null;
@@ -219,10 +226,7 @@ export async function* dispatch_simple_chat(
       return;
     }
 
-    // text 路径：写 draft + emit done_text
-    const existingDrafts = await draft_repo.list_by_chapter(au_id, chapter_num);
-    label = nextDraftLabel(existingDrafts.map((d) => d.variant));
-
+    // text 路径：写 draft + emit done_text（label / existingDrafts 已在 streaming 前分配）
     const gw = createGeneratedWith({
       mode: llmConfig.mode,
       model: modelName,

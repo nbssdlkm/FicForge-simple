@@ -204,6 +204,38 @@ describe("dispatch_simple_chat", () => {
     }
   });
 
+  it("partial rescue：mid-stream throw 时已累积的 fullText 真落盘为 partial draft（v4 盲审 2026-05-04 P0-2）", async () => {
+    const adapter = new MockAdapter();
+    // provider 先 yield 两段 text 然后抛错（典型网络中断 / 超时场景）
+    const provider: LLMProvider = {
+      async generate(): Promise<LLMResponse> {
+        return { content: "", model: "mock", input_tokens: 0, output_tokens: 0, finish_reason: "stop" };
+      },
+      async *generateStream(): AsyncIterable<LLMChunk> {
+        yield { delta: "夜色低垂，", is_final: false, input_tokens: 100, output_tokens: null, finish_reason: null };
+        yield { delta: "酒馆里灯火通明", is_final: false, input_tokens: null, output_tokens: null, finish_reason: null };
+        throw new Error("upstream connection closed");
+      },
+    };
+
+    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "写第一章 主角进酒馆")));
+
+    // partial_draft_label 必须在 error event 里非 null
+    const err = events.find((e) => e.type === "error");
+    expect(err).toBeDefined();
+    if (err && err.type === "error") {
+      expect(err.data.error_code).toBe("DISPATCH_FAILURE");
+      expect(err.data.partial_draft_label).toBe("A");
+    }
+
+    // partial draft 必须真落盘（之前 label="" bug 时这条永远 0 个）
+    const drafts = await new FileDraftRepository(adapter).list_by_chapter("au_test", 1);
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].variant).toBe("A");
+    expect(drafts[0].content).toContain("夜色低垂");
+    expect(drafts[0].content).toContain("酒馆里灯火通明");
+  });
+
   it("含 content + tool_calls 同 chunk 时（混合），优先走 text 路径（fullText 非空）", async () => {
     const adapter = new MockAdapter();
     const provider = makeStreamProvider([
