@@ -40,7 +40,7 @@ const JAVA_HOME = "C:\\Program Files\\Android\\Android Studio\\jbr";
 // previous default user-profile location no longer exists.
 const ANDROID_HOME = "C:\\Android\\Sdk";
 const ADB = `${ANDROID_HOME}\\platform-tools\\adb.exe`;
-const APP_ID = "com.ficforge.app";
+const APP_ID = "com.ficforge.simple"; // 简版 fork 独立 appId（plan §S-A2）；主仓库是 com.ficforge.app
 
 // ---- Helpers ----
 

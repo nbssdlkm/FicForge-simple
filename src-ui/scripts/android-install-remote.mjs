@@ -42,11 +42,16 @@ import { fileURLToPath } from "node:url";
 // ---- Configuration ----
 
 const SSH_HOST = "nbssdlkm@192.168.1.101";
-const REMOTE_BUILD_SCRIPT = "~/ficforge/build-android-remote.sh";
-const SYNC_APK_PATH = "D:\\sync\\ficforge-debug.apk";
-const SYNC_MD5_PATH = "D:\\sync\\ficforge-debug.apk.md5";
+// 简版 fork 独立路径（plan §S-A2 + D-0044）：Ubuntu ~/ficforge-simple/ 单独项目
+// 目录，独立 build 脚本，独立 APK 文件名（防跟主仓库 ficforge-debug.apk 互相覆盖）。
+const REMOTE_BUILD_SCRIPT = "~/ficforge-simple/build-android-simple-remote.sh";
+const SYNC_APK_PATH = "D:\\sync\\ficforge-simple-debug.apk";
+const SYNC_MD5_PATH = "D:\\sync\\ficforge-simple-debug.apk.md5";
 const ADB = "C:\\Android\\Sdk\\platform-tools\\adb.exe";
-const APP_ID = "com.ficforge.app";
+const APP_ID = "com.ficforge.simple";
+// 简版 fork 没有 GitHub origin（plan §A1 主动 remove），用本地 Ubuntu bare repo
+// 作 remote。push 推到 ubuntu，Ubuntu worktree git pull bare 就能拿到最新代码。
+const GIT_REMOTE = "ubuntu";
 
 const SYNC_TIMEOUT_MS = 90_000;     // wait at most 90s for syncthing
 const SYNC_POLL_INTERVAL_MS = 2000;
@@ -106,11 +111,11 @@ if (dirtyStatus) {
 }
 
 try {
-  run(`git push origin ${branch}`);
+  run(`git push ${GIT_REMOTE} ${branch}`);
 } catch (e) {
   console.error(`\n[error] git push failed.`);
-  console.error(`  If upstream not set yet:  git push -u origin ${branch}`);
-  console.error(`  If branch doesn't exist on remote, create it first.`);
+  console.error(`  If upstream not set yet:  git push -u ${GIT_REMOTE} ${branch}`);
+  console.error(`  If ${GIT_REMOTE} remote not added: git remote add ${GIT_REMOTE} <ssh-url>`);
   process.exit(1);
 }
 
@@ -146,7 +151,7 @@ try {
 } catch (e) {
   console.error(`\n[error] Ubuntu build failed. SSH back into the server and inspect:`);
   console.error(`  ssh ${SSH_HOST}`);
-  console.error(`  cd ~/ficforge && bash build-android-remote.sh ${branch}`);
+  console.error(`  cd ~/ficforge-simple && bash build-android-simple-remote.sh ${branch}`);
   process.exit(1);
 }
 const buildSec = ((Date.now() - buildStart) / 1000).toFixed(1);
