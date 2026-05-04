@@ -187,15 +187,15 @@ export async function* dispatch_simple_chat(
       chapter_repo, au_id,
       character_files, worldbuilding_files, language,
     );
-    const { messages: ctxMessages, max_tokens } = ctx;
+    const { systemMessage, userMessage, max_tokens } = ctx;
 
     // 多轮对话拼装：[system + 项目参考资料] → ...history (user/assistant alternating)
     // → 当前 user_input。简版"全塞"history 不截取不简化（D-0044 follow-up）。
-    // ctxMessages 由 assemble_context_simple 返回 [system, current_user] 两条。
+    // 用具名 systemMessage/userMessage 而非裸 messages[0]/[1] 索引（v4 盲审 P1-3）。
     const messages: Message[] = [
-      ctxMessages[0],         // system + 项目参考资料
+      systemMessage,          // system + 项目参考资料
       ...history,             // chat 历史（已转 OpenAI 格式，UI 端 chatToOpenAIMessages 转换）
-      ctxMessages[1],         // 当前 user_input
+      userMessage,            // 当前 user_input
     ];
 
     const tools = (_tools_override ?? (get_tools_for_mode("simple") as unknown as ToolDefinition[]));
@@ -232,47 +232,116 @@ export async function* dispatch_simple_chat(
       if (chunk.finish_reason !== null) finishReason = chunk.finish_reason;
     }
 
-    const elapsedMs = Math.trunc(performance.now() - startTime);
-    const ts = now_utc();
+    const hasFullText = fullText.length > 0;
+    const hasTools = toolBuffers.size > 0;
+    const forceToolOnly = finishReason === "tool_calls";
 
-    // === 分流：tool_calls vs text ===
-    if (finishReason === "tool_calls" || (toolBuffers.size > 0 && !fullText)) {
-      const calls = finalizeToolCalls(toolBuffers);
-      for (const c of calls) yield { type: "tool_call", data: c };
-      yield { type: "done_tools", data: { tool_calls: calls } };
+    // === 协议异常防御（v4 二次盲审 2026-05-04）===
+    // 两种 LLM 协议异常 yield error，避免 UI 静默落空 draft / emit 空 tools：
+    //  - DECLARED_TOOLS_BUT_EMPTY：finish='tool_calls' 但没任何 tool buffer
+    //  - EMPTY_RESPONSE：fullText 和 tool 都空（任意 finish_reason）
+    if (forceToolOnly && !hasTools) {
+      yield {
+        type: "error",
+        data: {
+          error_code: "DECLARED_TOOLS_BUT_EMPTY",
+          message: language === "en"
+            ? "Model declared tool_calls but produced no tool call. Please retry."
+            : "模型声明要调用工具但没产出有效 tool call，请重试。",
+          actions: [],
+          partial_draft_label: null,
+        },
+      };
+      return;
+    }
+    if (!hasFullText && !hasTools) {
+      yield {
+        type: "error",
+        data: {
+          error_code: "EMPTY_RESPONSE",
+          message: language === "en"
+            ? "Model returned empty response. Please retry."
+            : "模型返回空响应，请重试。",
+          actions: [],
+          partial_draft_label: null,
+        },
+      };
       return;
     }
 
+    const elapsedMs = Math.trunc(performance.now() - startTime);
+    const ts = now_utc();
+
+    // === 分流（v4 盲审 2026-05-04 P0-1）===
+    // 协议异常已在前防御拦下（DECLARED_TOOLS_BUT_EMPTY / EMPTY_RESPONSE），到这里
+    // 至少有一边非空。finish_reason 为 source of truth：
+    //  A. finish='tool_calls'（含 hasTools=true 已保证）→ tool only（fullText 是思考碎片，丢弃 + warn）
+    //  B. finish≠'tool_calls' + 同时有 fullText 和 tools → 双 emit（draft + tool calls 都展示）
+    //  C. finish≠'tool_calls' + 仅 fullText → 纯 text 路径
+    //  D. finish≠'tool_calls' + 仅 hasTools（finish 不规范如 'length' 但 toolBuffers 非空）→ 兜底 tool 路径
+    let emitText: boolean;
+    let emitTools: boolean;
+    if (forceToolOnly) {
+      emitText = false;
+      emitTools = true;
+      if (hasFullText) {
+        console.warn(
+          `[dispatch_simple_chat] finishReason='tool_calls' 但同时收到 fullText (${fullText.length} 字符)，按 LLM 决策走 tool 路径，text 内容丢弃`,
+        );
+      }
+    } else if (hasFullText && hasTools) {
+      // 双 emit
+      emitText = true;
+      emitTools = true;
+    } else if (hasTools) {
+      // 兜底 tool only
+      emitText = false;
+      emitTools = true;
+    } else {
+      // 仅 fullText（全空已被防御提前 return）
+      emitText = true;
+      emitTools = false;
+    }
+
     // text 路径：写 draft + emit done_text（label / existingDrafts 已在 streaming 前分配）
-    const gw = createGeneratedWith({
-      mode: llmConfig.mode,
-      model: modelName,
-      temperature: llmParams.temperature,
-      top_p: llmParams.top_p,
-      input_tokens: inputTokens,
-      output_tokens: outputTokens ?? 0,
-      char_count: fullText.length,
-      duration_ms: elapsedMs,
-      generated_at: ts,
-    });
+    if (emitText) {
+      const gw = createGeneratedWith({
+        mode: llmConfig.mode,
+        model: modelName,
+        temperature: llmParams.temperature,
+        top_p: llmParams.top_p,
+        input_tokens: inputTokens,
+        output_tokens: outputTokens ?? 0,
+        char_count: fullText.length,
+        duration_ms: elapsedMs,
+        generated_at: ts,
+      });
 
-    const draft = createDraft({
-      au_id, chapter_num, variant: label,
-      content: fullText, generated_with: gw,
-    });
-    await withAuLock(au_id, async () => {
-      await draft_repo.save(draft);
-    });
+      const draft = createDraft({
+        au_id, chapter_num, variant: label,
+        content: fullText, generated_with: gw,
+      });
+      await withAuLock(au_id, async () => {
+        await draft_repo.save(draft);
+      });
 
-    yield {
-      type: "done_text",
-      data: {
-        full_text: fullText,
-        draft_label: label,
-        chapter_num,
-        generated_with: gw,
-      },
-    };
+      yield {
+        type: "done_text",
+        data: {
+          full_text: fullText,
+          draft_label: label,
+          chapter_num,
+          generated_with: gw,
+        },
+      };
+    }
+
+    // tool 路径：emit tool_call * N + done_tools
+    if (emitTools) {
+      const calls = finalizeToolCalls(toolBuffers);
+      for (const c of calls) yield { type: "tool_call", data: c };
+      yield { type: "done_tools", data: { tool_calls: calls } };
+    }
   } catch (e) {
     if (e instanceof DOMException ? e.name === "AbortError" : e instanceof Error && e.name === "AbortError") {
       throw e;

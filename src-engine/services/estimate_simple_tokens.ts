@@ -13,7 +13,9 @@ import type { Project } from "../domain/project.js";
 import type { State } from "../domain/state.js";
 import type { ChapterRepository } from "../repositories/interfaces/chapter.js";
 import type { PlatformAdapter } from "../platform/adapter.js";
+import type { Message } from "../llm/provider.js";
 import { assemble_context_simple } from "./context_assembler.js";
+import { count_tokens, ensureTokenizer } from "../tokenizer/index.js";
 import { joinPath } from "../repositories/implementations/file_utils.js";
 
 async function loadMdDir(
@@ -64,12 +66,18 @@ export interface EstimateSimpleContextParams {
   chapter_repo: ChapterRepository;
   adapter: PlatformAdapter;
   language?: "zh" | "en";
+  /**
+   * 多轮 chat history（OpenAI 格式 user/assistant 交替）。简版"全塞"全带，
+   * estimate 把 history tokens 算进 inputTokens 让 badge 反映真实 LLM
+   * 请求总量。空数组或省略表示首轮无历史。
+   */
+  history?: Message[];
 }
 
 export async function estimate_simple_context_tokens(
   params: EstimateSimpleContextParams,
 ): Promise<SimpleContextTokenEstimate> {
-  const { au_id, project, state, chapter_repo, adapter, language = "zh" } = params;
+  const { au_id, project, state, chapter_repo, adapter, language = "zh", history = [] } = params;
 
   const [characterFiles, worldbuildingFiles] = await Promise.all([
     loadMdDir(adapter, joinPath(au_id, "characters")),
@@ -82,7 +90,19 @@ export async function estimate_simple_context_tokens(
     characterFiles, worldbuildingFiles, language,
   );
 
-  const inputTokens = result.budget_report.total_input_tokens;
+  // 复用 assembler 的内部 tokenizer 一致性 — 不重新挑实现，避免双源漂移。
+  // 直接用 count_tokens 跟 budget_report.system_tokens / p1_tokens 同源。
+  let historyTokens = 0;
+  if (history.length > 0) {
+    await ensureTokenizer(); // assembler 已 ensure 过，这里 idempotent
+    for (const msg of history) {
+      // OpenAI 格式：每条 message 实际 token = role token + content token + 几个 framing token。
+      // 简版估算只算 content（与 assembler 同口径，badge 是估算非精确账单）。
+      historyTokens += count_tokens(msg.content ?? "", project.llm).count;
+    }
+  }
+
+  const inputTokens = result.budget_report.total_input_tokens + historyTokens;
   const contextWindow = result.budget_report.context_window || 0;
   const maxOutput = result.budget_report.max_output_tokens;
   const ratio = contextWindow > 0 ? inputTokens / contextWindow : 0;

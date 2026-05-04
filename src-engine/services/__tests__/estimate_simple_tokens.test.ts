@@ -75,4 +75,42 @@ describe("estimate_simple_context_tokens", () => {
     expect(["warn", "over"]).toContain(r.level);
     expect(r.ratio).toBeGreaterThanOrEqual(0.8);
   });
+
+  it("history 参数为空数组等同于不传：inputTokens 不变", async () => {
+    const adapter = new MockAdapter();
+    const chapterRepo = new FileChapterRepository(adapter);
+    const project = createProject({ project_id: "p", au_id: "au_h" });
+    const state = createState({ au_id: "au_h", current_chapter: 1 });
+
+    const r1 = await estimate_simple_context_tokens({
+      au_id: "au_h", project, state, chapter_repo: chapterRepo, adapter, language: "zh",
+    });
+    const r2 = await estimate_simple_context_tokens({
+      au_id: "au_h", project, state, chapter_repo: chapterRepo, adapter, language: "zh",
+      history: [],
+    });
+
+    expect(r2.inputTokens).toBe(r1.inputTokens);
+  });
+
+  it("传 history 时 inputTokens 增长（粗略验证 history token 加上去）", async () => {
+    const adapter = new MockAdapter();
+    const chapterRepo = new FileChapterRepository(adapter);
+    const project = createProject({ project_id: "p", au_id: "au_h2" });
+    const state = createState({ au_id: "au_h2", current_chapter: 1 });
+
+    const empty = await estimate_simple_context_tokens({
+      au_id: "au_h2", project, state, chapter_repo: chapterRepo, adapter, language: "zh",
+    });
+    const populated = await estimate_simple_context_tokens({
+      au_id: "au_h2", project, state, chapter_repo: chapterRepo, adapter, language: "zh",
+      history: [
+        { role: "user", content: "前一轮用户问题".repeat(20) },
+        { role: "assistant", content: "前一轮 AI 回答正文".repeat(50) },
+      ],
+    });
+
+    expect(populated.inputTokens).toBeGreaterThan(empty.inputTokens);
+    expect(populated.inputTokens).toBeGreaterThan(empty.inputTokens + 100);
+  });
 });

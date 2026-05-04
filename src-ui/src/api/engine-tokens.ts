@@ -9,12 +9,16 @@
 import {
   estimate_simple_context_tokens,
   type SimpleContextTokenEstimate,
+  type Message,
 } from "@ficforge/engine";
 import { getEngine } from "./engine-instance";
 
 export type { SimpleContextTokenEstimate };
 
-export async function estimateSimpleContextTokens(auPath: string): Promise<SimpleContextTokenEstimate> {
+export async function estimateSimpleContextTokens(
+  auPath: string,
+  history?: Message[],
+): Promise<SimpleContextTokenEstimate> {
   const e = getEngine();
   const [project, state, settings] = await Promise.all([
     e.repos.project.get(auPath),
@@ -29,5 +33,6 @@ export async function estimateSimpleContextTokens(auPath: string): Promise<Simpl
     chapter_repo: e.repos.chapter,
     adapter: e.adapter,
     language,
+    history,
   });
 }

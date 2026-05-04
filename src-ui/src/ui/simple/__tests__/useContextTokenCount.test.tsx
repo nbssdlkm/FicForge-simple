@@ -16,6 +16,8 @@ vi.mock("../../../api/engine-client", async () => {
 
 import * as engineClient from "../../../api/engine-client";
 import { useContextTokenCount } from "../useContextTokenCount";
+import type { SimpleChatMessage } from "../types";
+import { nowIso } from "../types";
 
 const mocked = vi.mocked(engineClient.estimateSimpleContextTokens);
 
@@ -72,5 +74,30 @@ describe("useContextTokenCount", () => {
     expect(result.current.error).toBe("repo locked");
     expect(result.current.estimate).toBeNull();
     expect(result.current.loading).toBe(false);
+  });
+
+  it("messages 变化触发重算（含 history）", async () => {
+    mocked.mockResolvedValue({
+      inputTokens: 100, contextWindow: 1000, maxOutput: 100, ratio: 0.1, level: "normal",
+    });
+
+    const { rerender } = renderHook(
+      ({ msgs }) => useContextTokenCount("au_h", 0, msgs),
+      { initialProps: { msgs: [] as SimpleChatMessage[] } },
+    );
+
+    await waitFor(() => expect(mocked).toHaveBeenCalledTimes(1), { timeout: 1500 });
+
+    const newMsgs: SimpleChatMessage[] = [
+      { id: "m1", kind: "user", timestamp: nowIso(), content: "hi" },
+      { id: "m2", kind: "assistant", timestamp: nowIso(), content: "hello" },
+    ];
+    rerender({ msgs: newMsgs });
+    await waitFor(() => expect(mocked).toHaveBeenCalledTimes(2), { timeout: 1500 });
+
+    // 验证 mocked 第二次被传了 history
+    const lastCallArgs = mocked.mock.calls[mocked.mock.calls.length - 1];
+    expect(lastCallArgs[1]).toBeDefined();  // history 参数
+    expect(Array.isArray(lastCallArgs[1])).toBe(true);
   });
 });

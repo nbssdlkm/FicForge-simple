@@ -441,7 +441,15 @@ export function build_core_settings_layer(
 // ===========================================================================
 
 export interface AssembleContextResult {
+  /**
+   * `[systemMessage, userMessage]` 派生数组，供历史调用方继续按下标访问。
+   * 新代码请用具名 `systemMessage` / `userMessage`，避免裸 `messages[0]/[1]` 索引（v4 盲审 P1-3）。
+   */
   messages: Message[];
+  /** 系统消息：人设 + 项目参考资料（简版）/ P0 + 规则（完整模式）。 */
+  systemMessage: Message;
+  /** 用户消息：当前 user_input + 状态指引（简版）/ P1-P5 拼装（完整模式）。 */
+  userMessage: Message;
   max_tokens: number;
   budget_report: BudgetReport;
   context_summary: ContextSummary;
@@ -632,13 +640,14 @@ export async function assemble_context(
   const userParts = layers.reverse().filter(Boolean);
   const userContent = userParts.join("\n\n");
 
-  const messages: Message[] = [
-    { role: "system", content: systemPrompt },
-    { role: "user", content: userContent },
-  ];
+  const systemMessage: Message = { role: "system", content: systemPrompt };
+  const userMessage: Message = { role: "user", content: userContent };
+  const messages: Message[] = [systemMessage, userMessage];
 
   return {
     messages,
+    systemMessage,
+    userMessage,
     max_tokens: maxTokens,
     budget_report: report,
     context_summary: summary,
@@ -784,13 +793,14 @@ export async function assemble_context_simple(
     // collection failure 不影响生成（沿用 D-0031 容错）
   }
 
-  const messages: Message[] = [
-    { role: "system", content: systemPrompt },
-    { role: "user", content: userContent },
-  ];
+  const systemMessage: Message = { role: "system", content: systemPrompt };
+  const userMessage: Message = { role: "user", content: userContent };
+  const messages: Message[] = [systemMessage, userMessage];
 
   return {
     messages,
+    systemMessage,
+    userMessage,
     max_tokens: maxTokens,
     budget_report: report,
     context_summary: summary,

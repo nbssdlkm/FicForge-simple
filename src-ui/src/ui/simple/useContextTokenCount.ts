@@ -13,11 +13,13 @@
  * 防抖 500ms 合并连续触发；hook 内 mountedRef + tokenRef 防止 stale 设置。
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   estimateSimpleContextTokens,
   type SimpleContextTokenEstimate,
 } from "../../api/engine-client";
+import { chatToOpenAIMessages } from "./chat-to-llm";
+import type { SimpleChatMessage } from "./types";
 
 const DEBOUNCE_MS = 500;
 const AUTO_REFRESH_MS = 30_000;
@@ -28,13 +30,24 @@ export interface UseContextTokenCountResult {
   error: string | null;
 }
 
-export function useContextTokenCount(auPath: string, refreshKey?: number | string): UseContextTokenCountResult {
+export function useContextTokenCount(
+  auPath: string,
+  refreshKey?: number | string,
+  messages?: SimpleChatMessage[],
+): UseContextTokenCountResult {
   const [estimate, setEstimate] = useState<SimpleContextTokenEstimate | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [autoTick, setAutoTick] = useState(0);
   const mountedRef = useRef(true);
   const tokenRef = useRef(0);
+
+  // messages 用 useMemo + chatToOpenAIMessages 转换，避免每次 render 重新算 token API；
+  // 仅当 messages 引用变化时触发重算（caller 用 chat.messages 已有稳定引用）。
+  const historyForLLM = useMemo(
+    () => (messages ? chatToOpenAIMessages(messages) : undefined),
+    [messages],
+  );
 
   useEffect(() => {
     // strict-mode 下 mount → unmount → remount 序列：
@@ -59,7 +72,7 @@ export function useContextTokenCount(auPath: string, refreshKey?: number | strin
     const myToken = ++tokenRef.current;
 
     const timer = setTimeout(() => {
-      void estimateSimpleContextTokens(auPath)
+      void estimateSimpleContextTokens(auPath, historyForLLM)
         .then((data) => {
           if (!mountedRef.current) return;
           if (tokenRef.current !== myToken) return;
@@ -75,7 +88,7 @@ export function useContextTokenCount(auPath: string, refreshKey?: number | strin
     }, DEBOUNCE_MS);
 
     return () => clearTimeout(timer);
-  }, [auPath, refreshKey, autoTick]);
+  }, [auPath, refreshKey, autoTick, historyForLLM]);
 
   return { estimate, loading, error };
 }

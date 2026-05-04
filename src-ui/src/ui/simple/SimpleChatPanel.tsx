@@ -122,6 +122,12 @@ export function SimpleChatPanel({
     (userInput: string, history: OpenAIChatMessage[]) => {
       const chapterNum = pendingChapterNum ?? 1;
       let draftId: string | null = null;
+      // 跟踪 done_text 是否到达，用于 onDoneTools 区分双 emit / forceToolOnly。
+      // 双 emit（finish='stop' + fullText + tools 共存）：done_text 先 emit 把 draft
+      // 设为 pending，done_tools 后到不动它。forceToolOnly（finish='tool_calls' 但
+      // 中途已 stream 了 token）：done_text 不会 emit，done_tools 触发 discard
+      // 兜底，避免 draft 永远卡 streaming 污染对话流（v4 盲审 P0-1）。
+      let doneTextReceived = false;
 
       // 立即 append thinking placeholder，首个 token / tool_call 到达时移除
       const thinkingId = chat.appendSystemMessage(
@@ -194,6 +200,7 @@ export function SimpleChatPanel({
             }
           },
           onDoneText: (data) => {
+            doneTextReceived = true;
             const id = ensureDraft();
             chat.setDraftContent(id, data.full_text);
             if (data.draft_label) chat.setDraftLabel(id, data.draft_label);
@@ -205,10 +212,10 @@ export function SimpleChatPanel({
           onDoneTools: () => {
             clearThinking();
             // tool calls 已在 onToolCall 里逐个 append；done_tools 仅作为流结束信号。
-            // 混合 chunk 防御：若 LLM 先 stream 一段 text 再改主意 emit tool（罕见但
-            // OpenAI 协议允许），ensureDraft 已建过空 draft，要 discard 掉避免它永远
-            // 卡在 streaming 状态污染对话流（v4 盲审 P0-1）。
-            if (draftId) {
+            // - 双 emit（fullText + tools 共存）：done_text 已先到，draft 是 pending，不动
+            // - forceToolOnly 但中途已 stream 了 token：done_text 不发，draft 卡 streaming
+            //   要 discard 避免污染对话流（v4 盲审 P0-1）
+            if (draftId && !doneTextReceived) {
               chat.setDraftStatus(draftId, "discarded");
             }
           },
@@ -427,7 +434,7 @@ export function SimpleChatPanel({
     dispatch.isStreaming || acceptingDraftId !== null || executingToolId !== null;
 
   // C5: token 估算。chapterCount 变化（接受后）触发重算。
-  const tokenCount = useContextTokenCount(auPath, chapterCount);
+  const tokenCount = useContextTokenCount(auPath, chapterCount, chat.messages);
 
   const tokenBadge = useMemo(() => {
     const est = tokenCount.estimate;
