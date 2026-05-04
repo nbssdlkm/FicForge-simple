@@ -18,7 +18,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, BookOpen, Pencil, Save, Type, X } from "lucide-react";
+import { AlertCircle, BookOpen, ChevronLeft, ChevronRight, Pencil, Save, Type, X } from "lucide-react";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import { useFeedback } from "../../hooks/useFeedback";
 import { useKV } from "../../hooks/useKV";
@@ -128,6 +128,14 @@ export function SimpleReadingView({ auPath, className = "", viewChapter }: Simpl
     [chapters, selectedNum],
   );
 
+  const sortedChapterNums = useMemo(
+    () => chapters.map((c) => c.chapter_num).sort((a, b) => a - b),
+    [chapters],
+  );
+  const currentChapterIdx = selectedNum !== null ? sortedChapterNums.indexOf(selectedNum) : -1;
+  const prevChapterNum = currentChapterIdx > 0 ? sortedChapterNums[currentChapterIdx - 1] : null;
+  const nextChapterNum = currentChapterIdx >= 0 && currentChapterIdx < sortedChapterNums.length - 1 ? sortedChapterNums[currentChapterIdx + 1] : null;
+
   const beginEdit = useCallback(() => {
     if (content === null) return;
     setDraft(content);
@@ -226,6 +234,28 @@ export function SimpleReadingView({ auPath, className = "", viewChapter }: Simpl
               )}
             </>
           ) : null}
+          {selectedNum !== null && chapters.length > 1 && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => { if (prevChapterNum !== null) setSelectedNum(prevChapterNum); }}
+                disabled={prevChapterNum === null}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-sm text-ink-muted transition-colors hover:bg-rule-soft hover:text-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gold-bright disabled:opacity-25 disabled:hover:bg-transparent disabled:hover:text-ink-muted"
+                aria-label={t("simple.reader.prevChapter", { defaultValue: "上一章" })}
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={() => { if (nextChapterNum !== null) setSelectedNum(nextChapterNum); }}
+                disabled={nextChapterNum === null}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-sm text-ink-muted transition-colors hover:bg-rule-soft hover:text-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gold-bright disabled:opacity-25 disabled:hover:bg-transparent disabled:hover:text-ink-muted"
+                aria-label={t("simple.reader.nextChapter", { defaultValue: "下一章" })}
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          )}
           <button
             type="button"
             onClick={() => setTypePanelOpen((v) => !v)}

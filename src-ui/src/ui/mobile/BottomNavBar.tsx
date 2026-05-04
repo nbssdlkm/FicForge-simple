@@ -37,7 +37,9 @@ export function BottomNavBar({ activeTab, onTabChange }: BottomNavBarProps) {
 
   const tabLabels: Record<MobileWorkspaceTab, string> = {
     chapters: t("navigation.chapters"),
-    writer: t("navigation.mobileWriter"),
+    writer: SIMPLE_FEATURES.simpleAssembler
+      ? t("simple.tabs.reading", { defaultValue: "阅读" })
+      : t("navigation.mobileWriter"),
     chat: t("simple.tabs.chat", { defaultValue: "对话" }),
     settings: t("navigation.mobileSettings"),
     manage: t("navigation.manage"),

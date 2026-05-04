@@ -252,7 +252,9 @@ function AuWorkspaceLayoutInner({ activeTab, auPath, onNavigate }: Props) {
                 ...(SIMPLE_FEATURES.simpleAssembler
                   ? [{ key: 'chat' as const, label: t('simple.tabs.chat', { defaultValue: '对话' }) }]
                   : []),
-                { key: 'writer' as const, label: t('writer.modeWrite') },
+                { key: 'writer' as const, label: SIMPLE_FEATURES.simpleAssembler
+                  ? t('simple.tabs.reading', { defaultValue: '阅读' })
+                  : t('writer.modeWrite') },
                 { key: 'facts' as const, label: t('navigation.facts') },
                 { key: 'au_lore' as const, label: t('navigation.auLore') },
                 { key: 'settings' as const, label: t('navigation.settings') },
