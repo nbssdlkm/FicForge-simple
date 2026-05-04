@@ -1,7 +1,7 @@
 // Copyright (c) 2026 FicForge Contributors
 // Licensed under the GNU Affero General Public License v3.0.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { chatToOpenAIMessages } from "../chat-to-llm";
 import type { SimpleChatMessage } from "../types";
 
@@ -62,8 +62,20 @@ describe("chatToOpenAIMessages", () => {
     expect(out[0]).not.toHaveProperty("tool_calls");
   });
 
-  it("tool-result → role:tool tool_call_id content（errorMessage 不入 OpenAI content）", () => {
+  it("paired assistant.toolCalls + tool-result → role:assistant tool_calls + role:tool（errorMessage 不入 OpenAI content）", () => {
+    // 先 assistant.toolCalls 把 id 注入 knownToolCallIds，紧随的 tool-result 才能正确产 role:tool。
+    // 没有匹配 assistant.toolCalls 的 tool-result 是 orphan，会被防御层 skip（见下个 test）。
     const out = chatToOpenAIMessages([
+      {
+        id: "a",
+        kind: "assistant",
+        timestamp: "t",
+        content: "",
+        toolCalls: [
+          { id: "call_001", name: "show_chapter", args: '{"chapter_num":5}' },
+          { id: "call_002", name: "show_setting", args: '{"file_path":"characters/Alice.md"}' },
+        ],
+      },
       {
         id: "1",
         kind: "tool-result",
@@ -82,11 +94,41 @@ describe("chatToOpenAIMessages", () => {
         errorMessage: "characters/Alice.md 不存在",
       },
     ]);
-    expect(out).toEqual([
-      { role: "tool", tool_call_id: "call_001", content: "第五章正文..." },
-      // errorMessage 字段被故意丢掉（content 已经是 FILE_NOT_FOUND，errorMessage 只供 UI / 持久化）
-      { role: "tool", tool_call_id: "call_002", content: "FILE_NOT_FOUND" },
-    ]);
+    expect(out).toHaveLength(3);
+    expect(out[0]).toMatchObject({ role: "assistant", tool_calls: expect.any(Array) });
+    expect(out[1]).toEqual({ role: "tool", tool_call_id: "call_001", content: "第五章正文..." });
+    // errorMessage 字段被故意丢掉（content 已经是 FILE_NOT_FOUND，errorMessage 只供 UI / 持久化）
+    expect(out[2]).toEqual({ role: "tool", tool_call_id: "call_002", content: "FILE_NOT_FOUND" });
+  });
+
+  it("orphan tool-result（无前置 assistant.toolCalls）被防御性 skip（agent MVP 真机 P0 修复）", () => {
+    // 早期 chat.yaml 因 SimpleChatPanel.onToolCall 漏写 assistant.toolCalls 留下的 orphan tool-result。
+    // chat-to-llm 防御层应 skip 而不是输出 role:"tool"，否则 OpenAI 报 400
+    // "Messages with role 'tool' must be a response to a preceding message with 'tool_calls'"。
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const out = chatToOpenAIMessages([
+        { id: "u", kind: "user", timestamp: "t", content: "看第 5 章" },
+        // 无 assistant.toolCalls 在前
+        {
+          id: "tr",
+          kind: "tool-result",
+          timestamp: "t",
+          toolCallId: "orphan_id",
+          toolName: "show_chapter",
+          content: "第五章正文...",
+        },
+      ]);
+      // 只有 user 消息进 history；orphan tool-result skip
+      expect(out).toEqual([{ role: "user", content: "看第 5 章" }]);
+      // 必须警告（方便 export 日志诊断）
+      expect(warnSpy).toHaveBeenCalled();
+      const warnMsg = String(warnSpy.mock.calls[0]?.[0] ?? "");
+      expect(warnMsg).toContain("orphan tool-result");
+      expect(warnMsg).toContain("orphan_id");
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it("agent 多轮链路 user → assistant(tool_calls) → tool → assistant(text) 顺序与字段完整", () => {

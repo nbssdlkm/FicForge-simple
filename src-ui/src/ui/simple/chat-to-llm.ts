@@ -61,6 +61,15 @@ function draftStatusMarker(
 
 export function chatToOpenAIMessages(messages: SimpleChatMessage[]): OpenAIChatMessage[] {
   const result: OpenAIChatMessage[] = [];
+  // 跟踪当前可见的 tool_call_id 集合 —— OpenAI 协议要求 role:"tool" 消息的
+  // tool_call_id 必须出现在前置 role:"assistant" 的 tool_calls[].id 中，否则 API
+  // 报 "Messages with role 'tool' must be a response to a preceding message
+  // with 'tool_calls'"。简版早期 chat.yaml 因为 SimpleChatPanel.onToolCall 漏了
+  // 持久化 assistant.toolCalls，read-only 路径会留下 orphan tool-result；这里
+  // 在转换层做防御 —— orphan tool-result 直接 skip 不入 OpenAI history（已修
+  // 但已存在的 chat.yaml 仍含 orphan，避免 reload 后整段 history 不可用）。
+  // 真机 2026-05-04 P0 修复。
+  const knownToolCallIds = new Set<string>();
   for (const msg of messages) {
     switch (msg.kind) {
       case "user":
@@ -80,6 +89,8 @@ export function chatToOpenAIMessages(messages: SimpleChatMessage[]): OpenAIChatM
               function: { name: tc.name, arguments: tc.args },
             })),
           });
+          // 这些 tool_call.id 现在可被后续 tool-result 配对
+          for (const tc of msg.toolCalls) knownToolCallIds.add(tc.id);
         } else {
           result.push({ role: "assistant", content: msg.content });
         }
@@ -106,16 +117,28 @@ export function chatToOpenAIMessages(messages: SimpleChatMessage[]): OpenAIChatM
       case "tool-result":
         // agent loop 自动 fetch 的工具结果，串回上一条 assistant tool_call.id。
         // OpenAI 协议要求 role:"tool" 必须配 tool_call_id；若该 id 在 history 里找不到
-        // 对应 assistant.tool_calls 项，多数 provider 会拒绝整条 history。这种"漂移"
-        // 在简版 fork 里只可能因为外部编辑器误改 chat.yaml 出现 —— 不防御，让 LLM
-        // 报 400 比静默丢消息更可调试。
+        // 对应 assistant.tool_calls 项，整条 history 被 API 拒。
+        // 防御：跳过 orphan tool-result（早期 chat.yaml 因 onToolCall 漏写
+        // assistant.toolCalls 留下，2026-05-04 真机 P0 复现）。新代码已在 SimpleChatPanel
+        // 起源端修，此防御保旧用户 chat.yaml 不变砖。
         // errorMessage 不进 OpenAI content 字段（防 LLM 误把 errorMessage 当工具产出真实
         // 文本），只在 UI / 持久化里保留。
-        result.push({
-          role: "tool",
-          tool_call_id: msg.toolCallId,
-          content: msg.content,
-        });
+        if (knownToolCallIds.has(msg.toolCallId)) {
+          result.push({
+            role: "tool",
+            tool_call_id: msg.toolCallId,
+            content: msg.content,
+          });
+        } else {
+          // orphan tool-result：可能是 onToolCall 漏写 assistant.toolCalls 的早期 chat
+          // 历史，或外部编辑器把 chat.yaml 改坏。skip 让 history 仍合法。
+          // console.warn 在 production 也输出，方便用户 export 日志诊断。
+          // eslint-disable-next-line no-console
+          console.warn(
+            `[chat-to-llm] orphan tool-result skipped: tool_call_id=${msg.toolCallId} tool=${msg.toolName}; ` +
+            `no preceding assistant.toolCalls match. Likely legacy chat.yaml prior to 2026-05-04 fix.`,
+          );
+        }
         break;
       case "chapter-preview":
       case "setting-preview":

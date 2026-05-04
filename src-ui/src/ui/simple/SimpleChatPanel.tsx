@@ -188,7 +188,7 @@ export function SimpleChatPanel({
             // 轮 LLM，这里仅持久化。
             chat.appendToolResultMessage({ toolCallId, toolName, content, errorMessage });
           },
-          onToolCall: (toolName, toolArgs, _toolCallId) => {
+          onToolCall: (toolName, toolArgs, toolCallId) => {
             clearThinking();
             if (toolName === "chat_reply") {
               // AI 闲聊回答 — 显示成对话气泡，不进 ToolCallCard
@@ -201,6 +201,15 @@ export function SimpleChatPanel({
                 }));
               }
             } else if (toolName === SIMPLE_TOOL_SHOW_CHAPTER) {
+              // agent loop read-only：先持久化 assistant.toolCalls 让 chat-to-llm 能
+              // 产 role:"assistant" tool_calls=[...] 配对紧随的 SimpleToolResultMessage
+              // (role:"tool" tool_call_id) → OpenAI 协议要求 tool 消息前必须有匹配 assistant
+              // tool_calls (真机 2026-05-04 P0 修复)。Preview card 仍另外 append 用于 UI 渲染。
+              chat.appendAssistantMessage("", [{
+                id: toolCallId,
+                name: toolName,
+                args: JSON.stringify(toolArgs),
+              }]);
               const num = Number(toolArgs.chapter_num);
               if (Number.isFinite(num) && num > 0) {
                 chat.appendChapterPreviewMessage(num);
@@ -211,6 +220,11 @@ export function SimpleChatPanel({
                 }));
               }
             } else if (toolName === SIMPLE_TOOL_SHOW_SETTING) {
+              chat.appendAssistantMessage("", [{
+                id: toolCallId,
+                name: toolName,
+                args: JSON.stringify(toolArgs),
+              }]);
               const path = String(toolArgs.file_path ?? "");
               if (path) {
                 chat.appendSettingPreviewMessage(path);
