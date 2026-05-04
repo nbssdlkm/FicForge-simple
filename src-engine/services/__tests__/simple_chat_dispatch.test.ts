@@ -99,10 +99,10 @@ describe("dispatch_simple_chat", () => {
     expect(drafts[0].content.trimEnd()).toBe("Hello world!");
   });
 
-  it("terminal tool 路径：finish='tool_calls' chat_reply → tool_call + done_tools，不写 draft（agent MVP T4）", async () => {
-    // 用 chat_reply 触发 terminal break（show_* read-only 会 continue 进 iter 1+）。
-    // 测协议：finalizeToolCalls 把跨 chunk arguments 字符串拼回完整，emit 顺序为
-    // tool_call → done_tools，不应写 draft（仅 text 路径才落 draft）。
+  it("terminal tool 路径：finish='tool_calls' chat_reply 流式 → chat_reply_chunk + done_tools 不 emit tool_call (agent MVP T4 + 流式 Option A)", async () => {
+    // chat_reply 路径走流式：args content 字段被 dispatch partial-parse 后增量 emit
+    // 为 chat_reply_chunk；tool_call 事件 skip 避免 UI 重复 append（用户实测要求）。
+    // done_tools 仍含 chat_reply 在 tool_calls array（持久化 / 协议完整性需要）。
     const adapter = new MockAdapter();
     const provider = makeStreamProvider([
       {
@@ -137,8 +137,16 @@ describe("dispatch_simple_chat", () => {
       expect(doneTools.data.tool_calls[0].function.arguments).toBe('{"content":"hi there"}');
     }
 
+    // chat_reply 路径流式 → tool_call 事件 NOT emit，chat_reply_chunk 增量 emit
     const toolCallEvents = events.filter((e) => e.type === "tool_call");
-    expect(toolCallEvents).toHaveLength(1);
+    expect(toolCallEvents).toHaveLength(0);
+
+    const chunkEvents = events.filter((e) => e.type === "chat_reply_chunk");
+    expect(chunkEvents.length).toBeGreaterThan(0);
+    const fullStreamed = chunkEvents
+      .map((e) => (e.type === "chat_reply_chunk" ? e.data : ""))
+      .join("");
+    expect(fullStreamed).toBe("hi there");
 
     const drafts = await new FileDraftRepository(adapter).list_by_chapter("au_test", 1);
     expect(drafts).toHaveLength(0);
@@ -403,18 +411,24 @@ describe("dispatch_simple_chat", () => {
 
     const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看第 1 章")));
 
-    // 期望：iter 0 emit tool_call(show_chapter) + tool_result + iter 1 emit tool_call(chat_reply) + done_tools terminal
+    // 期望：iter 0 emit tool_call(show_chapter) + tool_result + iter 1 chat_reply 流式
+    // (Option A 真机选用)：chat_reply 路径不 emit tool_call event 而 emit chat_reply_chunk 增量
     const toolCallEvents = events.filter((e) => e.type === "tool_call");
-    expect(toolCallEvents).toHaveLength(2);
+    expect(toolCallEvents).toHaveLength(1);
     expect(toolCallEvents[0].type === "tool_call" && toolCallEvents[0].data.function.name).toBe(SIMPLE_TOOL_SHOW_CHAPTER);
-    expect(toolCallEvents[1].type === "tool_call" && toolCallEvents[1].data.function.name).toBe(SIMPLE_TOOL_CHAT_REPLY);
+
+    const chunkEvents = events.filter((e) => e.type === "chat_reply_chunk");
+    expect(chunkEvents.length).toBeGreaterThan(0);
+    const fullStreamed = chunkEvents
+      .map((e) => (e.type === "chat_reply_chunk" ? e.data : ""))
+      .join("");
+    expect(fullStreamed).toBe("我看到第 1 章了，要我接着写吗？");
 
     const toolResultEvents = events.filter((e) => e.type === "tool_result");
     expect(toolResultEvents).toHaveLength(1);
     if (toolResultEvents[0].type === "tool_result") {
       expect(toolResultEvents[0].data.tool_call_id).toBe("tc_show");
       expect(toolResultEvents[0].data.tool_name).toBe(SIMPLE_TOOL_SHOW_CHAPTER);
-      // get_content_only 剥 frontmatter 后剩正文
       expect(toolResultEvents[0].data.content).toContain("夜色低垂");
       expect(toolResultEvents[0].data.error_message).toBeUndefined();
     }
@@ -636,12 +650,19 @@ describe("dispatch_simple_chat", () => {
 
     const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看第 1 章 + Alice")));
 
-    // iter 0: 2 tool_call (read-only) + 2 tool_result + iter 1: 1 tool_call (chat_reply) + done_tools
+    // iter 0: 2 tool_call (read-only) + 2 tool_result + iter 1: chat_reply 流式（不 emit
+    // tool_call，emit chat_reply_chunk）+ done_tools。Option A 真机选用。
     const tcEvents = events.filter((e) => e.type === "tool_call");
-    expect(tcEvents).toHaveLength(3);
+    expect(tcEvents).toHaveLength(2);
     if (tcEvents[0].type === "tool_call") expect(tcEvents[0].data.id).toBe("tc_chap");
     if (tcEvents[1].type === "tool_call") expect(tcEvents[1].data.id).toBe("tc_setting");
-    if (tcEvents[2].type === "tool_call") expect(tcEvents[2].data.function.name).toBe(SIMPLE_TOOL_CHAT_REPLY);
+
+    const chunkEvents = events.filter((e) => e.type === "chat_reply_chunk");
+    expect(chunkEvents.length).toBeGreaterThan(0);
+    const fullStreamed = chunkEvents
+      .map((e) => (e.type === "chat_reply_chunk" ? e.data : ""))
+      .join("");
+    expect(fullStreamed).toBe("看完了");
 
     const trEvents = events.filter((e) => e.type === "tool_result");
     expect(trEvents).toHaveLength(2);

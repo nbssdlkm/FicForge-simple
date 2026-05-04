@@ -23,6 +23,14 @@ export interface SimpleDispatchCallbacks {
   /** 单个完整 tool call（tool 路径，每次 done_tools 前 emit 一次/个）。 */
   onToolCall: (toolName: string, toolArgs: Record<string, unknown>, toolCallId: string) => void;
   /**
+   * chat_reply 流式增量内容（dispatch 边累积 chat_reply tool args 边 partial-parse
+   * content 字段 emit 给 UI 实时渲染对话气泡）。第一个 chunk 触发 UI append empty
+   * assistant message + 设 streamingId；后续 chunks append 到该消息。dispatch 流式
+   * 期间不再 emit chat_reply 的 tool_call 事件，避免 UI 重复 append（OpenAI tool call
+   * args 累积完整后才到 done_tools，如不流式 UX 会"卡顿"——用户实测希望流式）。
+   */
+  onChatReplyChunk?: (delta: string) => void;
+  /**
    * agent loop 自动 fetch read-only tool 的结果（show_chapter / show_setting）。
    * UI 持久化为 SimpleToolResultMessage 进 chat.yaml，让 reload 后 LLM 能从 history
    * 还原完整 reasoning 链路。dispatch 已注入 internalHistory 喂下一轮 LLM，UI 不
@@ -129,6 +137,9 @@ export function useSimpleDispatch(auPath: string): UseSimpleDispatchResult {
                 safeParseArgs(ev.data.function.arguments),
                 ev.data.id,
               );
+              break;
+            case "chat_reply_chunk":
+              callbacks.onChatReplyChunk?.(ev.data);
               break;
             case "tool_result":
               callbacks.onToolResult?.({

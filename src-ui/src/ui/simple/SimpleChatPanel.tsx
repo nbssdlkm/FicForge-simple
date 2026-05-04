@@ -149,6 +149,10 @@ export function SimpleChatPanel({
       // 中途已 stream 了 token）：done_text 不会 emit，done_tools 触发 discard
       // 兜底，避免 draft 永远卡 streaming 污染对话流（v4 盲审 P0-1）。
       let doneTextReceived = false;
+      // chat_reply 流式：第一个 chunk 时 append 空 assistant message 并保存 id，
+      // 后续 chunks append 进 content。dispatch 流式期间不 emit chat_reply 的
+      // tool_call，所以 onToolCall(chat_reply) 不会重复添加（用户实测 Option A）。
+      let chatReplyStreamingId: string | null = null;
 
       // 立即 show thinking placeholder（transient state，不进 chat.messages）。
       // 首个 token / tool_call / done / error 到达时清除。
@@ -181,6 +185,13 @@ export function SimpleChatPanel({
           onToken: (chunk) => {
             const id = ensureDraft();
             chat.appendDraftChunk(id, chunk);
+          },
+          onChatReplyChunk: (delta) => {
+            clearThinking();
+            if (!chatReplyStreamingId) {
+              chatReplyStreamingId = chat.appendAssistantMessage("");
+            }
+            chat.appendAssistantChunk(chatReplyStreamingId, delta);
           },
           onToolResult: ({ toolCallId, toolName, content, errorMessage }) => {
             // agent loop 自动 fetch 的工具结果 → 落 chat.yaml 让 reload 后 LLM 看到

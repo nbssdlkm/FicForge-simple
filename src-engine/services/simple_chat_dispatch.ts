@@ -89,6 +89,14 @@ export type SimpleChatEvent =
   | { type: "token"; data: string }
   | { type: "tool_call"; data: ToolCall }                         // 累积完成的单个 tool call
   /**
+   * chat_reply tool args.content 字段流式增量。dispatch 边累积 tool_call_deltas 边
+   * partial-parse content 字段，每次新内容 emit 给 UI 实时渲染对话气泡。流式期间
+   * 不 emit chat_reply 的 tool_call 事件（避免 UI 重复 append）；hasChatReply 终结
+   * 路径只 emit 其它（read-only / mutating）tool_call。
+   * 真机 2026-05-04 选 Option A 实现 (用户确认)。
+   */
+  | { type: "chat_reply_chunk"; data: string }
+  /**
    * agent loop 自动 fetch read-only tool 的结果。UI 持久化为 SimpleToolResultMessage
    * 落 chat.yaml；同时由 dispatch 直接注入 internalHistory 喂下一轮，UI 不需回传。
    * tool_call_id 必须跟同 iter 的 tool_call 事件 data.id 对得上（OpenAI 协议要求）。
@@ -195,6 +203,55 @@ function looksLikeWritingIntent(userInput: string): boolean {
   if (WRITING_INTENT_RE.test(trimmed)) return true;
   if (trimmed.length >= WRITING_INTENT_LONG_THRESHOLD) return true;
   return false;
+}
+
+/**
+ * 增量从 partial JSON tool args 中提取 `"content"` 字段当前已累积的字符串。
+ * 用于 chat_reply tool 流式 UX：args 是 stringified JSON，但 LLM 边累积边 stream，
+ * 我们手动 partial-parse content 字段每次 delta 取 diff emit 给 UI 实时渲染。
+ *
+ * 处理 JSON 字符串的转义（\n/\t/\"/\\/\uXXXX 等）；遇到不完整 escape 时保守返回
+ * 已 parse 的部分（下一次 args 增长后再补全）。返回 null 表示 `"content"` 字段
+ * 还没出现。
+ */
+function extractPartialChatReplyContent(args: string): string | null {
+  const keyMatch = /"content"\s*:\s*"/.exec(args);
+  if (!keyMatch) return null;
+  let i = keyMatch.index + keyMatch[0].length;
+  let result = "";
+  while (i < args.length) {
+    const ch = args[i];
+    if (ch === "\\") {
+      if (i + 1 >= args.length) return result; // 不完整 escape，等下一次
+      const next = args[i + 1];
+      switch (next) {
+        case "n": result += "\n"; break;
+        case "t": result += "\t"; break;
+        case "r": result += "\r"; break;
+        case '"': result += '"'; break;
+        case "\\": result += "\\"; break;
+        case "/": result += "/"; break;
+        case "b": result += "\b"; break;
+        case "f": result += "\f"; break;
+        case "u": {
+          if (i + 5 >= args.length) return result;
+          const hex = args.slice(i + 2, i + 6);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) return result;
+          result += String.fromCharCode(parseInt(hex, 16));
+          i += 6;
+          continue;
+        }
+        default: result += next; break;
+      }
+      i += 2;
+    } else if (ch === '"') {
+      return result; // 闭合引号，content 已完整
+    } else {
+      result += ch;
+      i++;
+    }
+  }
+  return result; // 未到闭合引号，partial 返回
 }
 
 /**
@@ -448,6 +505,12 @@ export async function* dispatch_simple_chat(
       const suppressTokens = !isWritingIntent;
       const bufferedTokens: string[] = [];
 
+      // chat_reply 流式：跟 toolBuffers 累积同步 partial-parse content 字段，emit
+      // 增量给 UI。streamingActive 后 hasChatReply terminal 路径不再 emit chat_reply
+      // 的 tool_call (避免 UI 重复 append)。
+      let chatReplyEmittedLen = 0;
+      let chatReplyStreamingActive = false;
+
       const messages: Message[] = [systemMessage, ...internalHistory];
 
       // 注：forced tool_choice 路径（shouldForceChatReply）暂时禁用 ——
@@ -480,6 +543,17 @@ export async function* dispatch_simple_chat(
         }
         if (chunk.tool_call_deltas) {
           for (const d of chunk.tool_call_deltas) applyToolDelta(toolBuffers, d);
+          // chat_reply 流式：每次 delta 后 partial-parse content emit 增量
+          for (const buf of toolBuffers.values()) {
+            if (buf.name !== SIMPLE_TOOL_CHAT_REPLY) continue;
+            const partial = extractPartialChatReplyContent(buf.args);
+            if (partial !== null && partial.length > chatReplyEmittedLen) {
+              const delta = partial.slice(chatReplyEmittedLen);
+              yield { type: "chat_reply_chunk", data: delta };
+              chatReplyEmittedLen = partial.length;
+              chatReplyStreamingActive = true;
+            }
+          }
         }
         if (chunk.input_tokens !== null) inputTokens = chunk.input_tokens;
         if (chunk.output_tokens !== null) outputTokens = chunk.output_tokens;
@@ -606,8 +680,16 @@ export async function* dispatch_simple_chat(
             };
           }
           // Phase B: chat_reply (+ any other non-read-only tool, 兜底场景) emit terminal
+          // 流式 chat_reply 路径：UI 已经收过 chat_reply_chunk 增量 append，再 emit
+          // tool_call(chat_reply) 会让 onToolCall chat_reply 分支重复 append（UI 看到
+          // 两条同内容的 assistant message）。所以流式过的 chat_reply 跳过 tool_call。
           const restCalls = calls.filter((c) => !isReadOnlyTool(c.function.name));
-          for (const c of restCalls) yield { type: "tool_call", data: c };
+          for (const c of restCalls) {
+            if (c.function.name === SIMPLE_TOOL_CHAT_REPLY && chatReplyStreamingActive) {
+              continue;
+            }
+            yield { type: "tool_call", data: c };
+          }
           yield { type: "done_tools", data: { tool_calls: calls } };
           return;
         }
@@ -708,12 +790,25 @@ export async function* dispatch_simple_chat(
       }
 
       // text 路径（finish≠'tool_calls'）—— terminal
-      // 双 emit (hasFullText && hasTools)：done_text + done_tools 都 emit；与旧行为一致
-      // 兜底 tool only (!hasFullText && hasTools)：finish 不规范但有 tool buffer
+      // 双 emit 分流（2026-05-04 真机 P0 修复）：LLM 同时产出 fullText + 任何 mutating
+      // tool 时，fullText 大概率是"解释 / 确认"语句而非章节正文（用户在改设定，不是
+      // 写章节）。把 fullText 当 chapter 写 draft 会误导用户走"接受为第 N 章"流程
+      // → 改为不 emit done_text，靠 onDoneTools 把 streaming draft 标 discarded
+      // (v4 盲审 P0-1 已有 UI 逻辑兼容)。read-only tool 双 emit 仍保留旧行为
+      // (LLM 写 chapter + 顺手调 show 罕见但不冲突)。
       const elapsedMs = Math.trunc(performance.now() - startTime);
       const ts = now_utc();
-      const emitText = hasFullText;
+      const allCallsForCheck = finalizeToolCalls(toolBuffers);
+      const hasMutatingInBatch = allCallsForCheck.some((c) => isMutatingTool(c.function.name));
+      const emitText = hasFullText && !hasMutatingInBatch;
       const emitTools = hasTools;
+
+      if (hasFullText && hasMutatingInBatch) {
+        console.warn(
+          `[dispatch_simple_chat iter=${iter}] 双 emit + mutating tool：fullText (${fullText.length} chars) ` +
+          `当成 LLM 解释（discarded draft），不写 chapter draft`,
+        );
+      }
 
       // 走到这里说明 chat_reply guard retry 上限已达 / 已被绕过；如果 suppressTokens
       // 模式下有 buffered token，flush 给 UI 让 done_text 之前 chunks 可见。

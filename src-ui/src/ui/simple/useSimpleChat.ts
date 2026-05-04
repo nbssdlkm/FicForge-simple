@@ -44,6 +44,8 @@ export interface UseSimpleChatResult {
    * toolCalls 仅在 agent loop 调 read-only tool 时填（content 可为空字符串）。
    * 闲聊路径只传 content，保持旧 caller 不需要改动。 */
   appendAssistantMessage: (content: string, toolCalls?: SimpleAssistantToolCall[]) => string;
+  /** 流式增量追加到 assistant 消息 content（chat_reply 流式路径）。 */
+  appendAssistantChunk: (id: string, chunk: string) => void;
   /** 添加 agent loop 自动 fetch 的工具结果消息，喂回下一轮 LLM。返回 message id。 */
   appendToolResultMessage: (init: {
     toolCallId: string;
@@ -192,6 +194,16 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
       return message.id;
     },
     [appendMessage],
+  );
+
+  const appendAssistantChunk = useCallback(
+    (id: string, chunk: string) => {
+      updateMessage(id, (prev) => {
+        if (prev.kind !== "assistant") return prev;
+        return { ...prev, content: prev.content + chunk };
+      });
+    },
+    [updateMessage],
   );
 
   const appendToolResultMessage = useCallback(
@@ -415,6 +427,7 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
     loadError,
     appendUserMessage,
     appendAssistantMessage,
+    appendAssistantChunk,
     appendToolResultMessage,
     appendDraftMessage,
     appendDraftChunk,
