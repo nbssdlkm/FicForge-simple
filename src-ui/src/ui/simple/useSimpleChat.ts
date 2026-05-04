@@ -20,9 +20,11 @@ import {
   makeMessageId,
   nowIso,
   type SimpleAssistantMessage,
+  type SimpleAssistantToolCall,
   type SimpleChatMessage,
   type SimpleSystemMessage,
   type SimpleToolCallMessage,
+  type SimpleToolResultMessage,
   type SimpleUserMessage,
   type SimpleWritingDraftMessage,
   type DraftStatus,
@@ -38,8 +40,17 @@ export interface UseSimpleChatResult {
   loadError: string | null;
   /** 添加用户消息，返回 message id。 */
   appendUserMessage: (content: string) => string;
-  /** 添加 AI 闲聊回答消息（chat_reply tool 路径）。 */
-  appendAssistantMessage: (content: string) => string;
+  /** 添加 AI 闲聊回答消息（chat_reply tool 路径），或携带 toolCalls 的 agent 一轮。
+   * toolCalls 仅在 agent loop 调 read-only tool 时填（content 可为空字符串）。
+   * 闲聊路径只传 content，保持旧 caller 不需要改动。 */
+  appendAssistantMessage: (content: string, toolCalls?: SimpleAssistantToolCall[]) => string;
+  /** 添加 agent loop 自动 fetch 的工具结果消息，喂回下一轮 LLM。返回 message id。 */
+  appendToolResultMessage: (init: {
+    toolCallId: string;
+    toolName: string;
+    content: string;
+    errorMessage?: string;
+  }) => string;
   /** 添加写作草稿消息，初始 status='streaming'。返回 message id。 */
   appendDraftMessage: (init: { chapterNum: number; draftLabel?: string }) => string;
   /** streaming 期增量追加 chunk。 */
@@ -168,12 +179,36 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
   );
 
   const appendAssistantMessage = useCallback(
-    (content: string): string => {
+    (content: string, toolCalls?: SimpleAssistantToolCall[]): string => {
       const message: SimpleAssistantMessage = {
         id: makeMessageId(),
         kind: "assistant",
         timestamp: nowIso(),
         content,
+        // 不带 toolCalls 时不写空字段，保持旧版闲聊消息形状不变（chat.yaml diff 干净）
+        ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
+      };
+      appendMessage(message);
+      return message.id;
+    },
+    [appendMessage],
+  );
+
+  const appendToolResultMessage = useCallback(
+    (init: {
+      toolCallId: string;
+      toolName: string;
+      content: string;
+      errorMessage?: string;
+    }): string => {
+      const message: SimpleToolResultMessage = {
+        id: makeMessageId(),
+        kind: "tool-result",
+        timestamp: nowIso(),
+        toolCallId: init.toolCallId,
+        toolName: init.toolName,
+        content: init.content,
+        ...(init.errorMessage !== undefined ? { errorMessage: init.errorMessage } : {}),
       };
       appendMessage(message);
       return message.id;
@@ -380,6 +415,7 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
     loadError,
     appendUserMessage,
     appendAssistantMessage,
+    appendToolResultMessage,
     appendDraftMessage,
     appendDraftChunk,
     setDraftContent,

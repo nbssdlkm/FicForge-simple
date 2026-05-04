@@ -12,6 +12,7 @@
 import {
   dispatch_simple_chat,
   resolve_llm_config,
+  type Message,
   type SimpleChatEvent,
 } from "@ficforge/engine";
 import { getEngine } from "./engine-instance";
@@ -28,8 +29,12 @@ export interface DispatchSimpleChatParams {
    * 多轮对话历史（OpenAI 格式 user/assistant alternating）。前端用
    * chatToOpenAIMessages helper 把 SimpleChatMessage[] 转过来传过来。
    * 简版"全塞"哲学：不截取不简化，让 LLM 看到完整对话连续性。空数组 = 首轮。
+   *
+   * agent MVP 后支持 tool_calls / tool_call_id（OpenAI 协议）；dispatch 把 history
+   * 直接拼到 messages 数组发给 provider。Message 是 engine 单一真相源类型，UI 端
+   * `chat-to-llm.OpenAIChatMessage` 是它的 type alias（v4-pro C2 review P1-1）。
    */
-  history?: { role: "user" | "assistant" | "system" | "tool"; content: string }[];
+  history?: Message[];
   session_llm?: Record<string, string> | null;
   session_params?: Record<string, number> | null;
 }

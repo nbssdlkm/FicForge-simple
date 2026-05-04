@@ -86,6 +86,77 @@ describe("useSimpleChat", () => {
     expect(result.current.messages).toHaveLength(0);
   });
 
+  it("appendAssistantMessage 携 toolCalls 持久化进 messages（agent MVP T2）", () => {
+    const { result } = renderHook(() => useSimpleChat("au_a"));
+    let id = "";
+    act(() => {
+      id = result.current.appendAssistantMessage("", [
+        { id: "tc_001", name: "show_chapter", args: '{"chapter_num":5}' },
+      ]);
+    });
+    const msg = result.current.messages.find((m) => m.id === id);
+    expect(msg?.kind === "assistant" && msg.toolCalls).toEqual([
+      { id: "tc_001", name: "show_chapter", args: '{"chapter_num":5}' },
+    ]);
+  });
+
+  it("appendAssistantMessage 不带 toolCalls 时不写空字段（向后兼容旧 caller）", () => {
+    const { result } = renderHook(() => useSimpleChat("au_a"));
+    let id = "";
+    act(() => {
+      id = result.current.appendAssistantMessage("hello");
+    });
+    const msg = result.current.messages.find((m) => m.id === id);
+    // 关键：闲聊路径不污染 chat.yaml 形状（toolCalls 字段不存在，不是 undefined）
+    expect(msg?.kind === "assistant" && "toolCalls" in msg).toBe(false);
+  });
+
+  it("appendAssistantMessage 传空数组 toolCalls 时也不写字段（防空数组污染）", () => {
+    const { result } = renderHook(() => useSimpleChat("au_a"));
+    let id = "";
+    act(() => {
+      id = result.current.appendAssistantMessage("hello", []);
+    });
+    const msg = result.current.messages.find((m) => m.id === id);
+    expect(msg?.kind === "assistant" && "toolCalls" in msg).toBe(false);
+  });
+
+  it("appendToolResultMessage 加 tool-result kind 消息（agent MVP T2）", () => {
+    const { result } = renderHook(() => useSimpleChat("au_a"));
+    let id = "";
+    act(() => {
+      id = result.current.appendToolResultMessage({
+        toolCallId: "tc_001",
+        toolName: "show_chapter",
+        content: "第五章正文...",
+      });
+    });
+    const msg = result.current.messages.find((m) => m.id === id);
+    expect(msg).toMatchObject({
+      kind: "tool-result",
+      toolCallId: "tc_001",
+      toolName: "show_chapter",
+      content: "第五章正文...",
+    });
+    // errorMessage 缺省时不写字段（保持 chat.yaml 干净）
+    expect(msg && "errorMessage" in msg).toBe(false);
+  });
+
+  it("appendToolResultMessage 带 errorMessage 时持久化", () => {
+    const { result } = renderHook(() => useSimpleChat("au_a"));
+    let id = "";
+    act(() => {
+      id = result.current.appendToolResultMessage({
+        toolCallId: "tc_002",
+        toolName: "show_setting",
+        content: "FILE_NOT_FOUND",
+        errorMessage: "characters/Alice.md 不存在",
+      });
+    });
+    const msg = result.current.messages.find((m) => m.id === id);
+    expect(msg?.kind === "tool-result" && msg.errorMessage).toBe("characters/Alice.md 不存在");
+  });
+
   it("appendToolCallMessage + setToolCallStatus 状态迁移", () => {
     const { result } = renderHook(() => useSimpleChat("au_a"));
     let id = "";

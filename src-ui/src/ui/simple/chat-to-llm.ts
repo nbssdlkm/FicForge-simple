@@ -16,12 +16,22 @@
  * 的当前 user message。
  */
 
+import type { Message } from "@ficforge/engine";
 import type { SimpleChatMessage } from "./types";
 
-export interface OpenAIChatMessage {
-  role: "user" | "assistant" | "system" | "tool";
-  content: string;
-}
+/**
+ * 一条 OpenAI 协议 message。直接 alias 到 engine `Message` 类型，避免手写双份接口
+ * 漂移（v4-pro C2 review P1-1）—— dispatch 把 history 拼进 messages array 送 provider，
+ * UI 端这边就是 source of truth 一份。
+ *
+ * 字段约束（OpenAI 协议）：
+ * - role="assistant" 携 tool_calls 时 content 可为空字符串（部分严格 provider 要求 null；
+ *   单轮 dispatch 不会触发该路径，C3 接通真实多轮后再决定是否改 engine `Message.content`
+ *   为 string|null —— v4-pro C2 review P1-2 关注点）
+ * - role="tool" 必须配 tool_call_id（engine 端 LLM 会按 id 串到上一条 assistant 的某个 tool_call）
+ * - tool_calls[i].function.arguments 是 stringified JSON（不是 object）
+ */
+export type OpenAIChatMessage = Message;
 
 function statusMarker(
   status: "pending" | "confirmed" | "skipped" | "undone" | "error",
@@ -57,8 +67,22 @@ export function chatToOpenAIMessages(messages: SimpleChatMessage[]): OpenAIChatM
         result.push({ role: "user", content: msg.content });
         break;
       case "assistant":
-        // chat_reply 闲聊回答 — 直接进 history
-        result.push({ role: "assistant", content: msg.content });
+        // chat_reply 闲聊回答 → 直接进 history（content + 无 tool_calls）。
+        // agent loop 一轮 LLM 决定调 read-only tool 时 → 携 tool_calls，content 可空，
+        // 紧随其后的 SimpleToolResultMessage 会被转成 role:"tool" 串回该 tool_call.id。
+        if (msg.toolCalls && msg.toolCalls.length > 0) {
+          result.push({
+            role: "assistant",
+            content: msg.content,
+            tool_calls: msg.toolCalls.map((tc) => ({
+              id: tc.id,
+              type: "function" as const,
+              function: { name: tc.name, arguments: tc.args },
+            })),
+          });
+        } else {
+          result.push({ role: "assistant", content: msg.content });
+        }
         break;
       case "writing-draft":
         // 章节草稿 — 全塞正文 + 状态 marker（让 LLM 知道用户接没接受）
@@ -80,10 +104,18 @@ export function chatToOpenAIMessages(messages: SimpleChatMessage[]): OpenAIChatM
         break;
       }
       case "tool-result":
-        // agent loop 自动 fetch 的 tool 结果。T1 阶段先占位不输出 OpenAI history,
-        // T3（dispatch loop 接通后）会改为 emit `{role:"tool", tool_call_id, content}`，
-        // 同时 case "assistant" 携带 toolCalls 时改 emit `{role:"assistant", tool_calls:[...]}`。
-        // 当前 dispatch 还是单轮架构，不会产生 tool-result 消息，T1 占位等 T3 启用。
+        // agent loop 自动 fetch 的工具结果，串回上一条 assistant tool_call.id。
+        // OpenAI 协议要求 role:"tool" 必须配 tool_call_id；若该 id 在 history 里找不到
+        // 对应 assistant.tool_calls 项，多数 provider 会拒绝整条 history。这种"漂移"
+        // 在简版 fork 里只可能因为外部编辑器误改 chat.yaml 出现 —— 不防御，让 LLM
+        // 报 400 比静默丢消息更可调试。
+        // errorMessage 不进 OpenAI content 字段（防 LLM 误把 errorMessage 当工具产出真实
+        // 文本），只在 UI / 持久化里保留。
+        result.push({
+          role: "tool",
+          tool_call_id: msg.toolCallId,
+          content: msg.content,
+        });
         break;
       case "chapter-preview":
       case "setting-preview":

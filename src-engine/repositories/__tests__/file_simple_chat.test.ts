@@ -82,8 +82,8 @@ describe("FileSimpleChatRepository", () => {
         kind: "assistant",
         content: "",
         toolCalls: [
-          { id: "call_001", name: "show_chapter", args: '{"chapterNum":5}' },
-          { id: "call_002", name: "show_setting", args: '{"filePath":"characters/Alice.md"}' },
+          { id: "call_001", name: "show_chapter", args: '{"chapter_num":5}' },
+          { id: "call_002", name: "show_setting", args: '{"file_path":"characters/Alice.md"}' },
         ],
       },
       {
@@ -122,11 +122,11 @@ describe("FileSimpleChatRepository", () => {
     expect(assistantWithTools.content).toBe("");
     const toolCalls = assistantWithTools.toolCalls as Array<Record<string, string>>;
     expect(toolCalls).toHaveLength(2);
-    expect(toolCalls[0]).toEqual({ id: "call_001", name: "show_chapter", args: '{"chapterNum":5}' });
+    expect(toolCalls[0]).toEqual({ id: "call_001", name: "show_chapter", args: '{"chapter_num":5}' });
     expect(toolCalls[1]).toEqual({
       id: "call_002",
       name: "show_setting",
-      args: '{"filePath":"characters/Alice.md"}',
+      args: '{"file_path":"characters/Alice.md"}',
     });
 
     // tool-result kind 完整保留所有必填 + optional 字段
