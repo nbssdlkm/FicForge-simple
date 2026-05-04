@@ -152,4 +152,20 @@ describe("useSimpleChat", () => {
     });
     expect(result.current.messages).toHaveLength(0);
   });
+
+  it("removeMessage: 删除指定 id 的 message", () => {
+    const { result } = renderHook(() => useSimpleChat("au_a"));
+    act(() => {
+      result.current.appendUserMessage("a");
+      result.current.appendUserMessage("b");
+      result.current.appendUserMessage("c");
+    });
+    expect(result.current.messages).toHaveLength(3);
+    const id = result.current.messages[1].id;
+    act(() => {
+      result.current.removeMessage(id);
+    });
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages.map((m) => m.id)).not.toContain(id);
+  });
 });

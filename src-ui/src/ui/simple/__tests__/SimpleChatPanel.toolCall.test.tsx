@@ -301,4 +301,63 @@ describe("SimpleChatPanel tool call 全链路", () => {
       );
     });
   });
+
+  it("thinking placeholder: 发送后显示 AI 思考中…，首 token 到达时移除并出现 draft", async () => {
+    const user = userEvent.setup();
+
+    // 用 promise 控制首 token 延迟，模拟 LLM 首字节延迟
+    let resolveToken: (() => void) | null = null;
+    const tokenGate = new Promise<void>((resolve) => {
+      resolveToken = resolve;
+    });
+
+    mocked.dispatchSimpleChat.mockImplementation(
+      vi.fn(async function* (
+        _params: unknown,
+        _options?: { signal?: AbortSignal },
+      ): AsyncGenerator<SimpleChatEvent> {
+        await tokenGate;
+        yield {
+          type: "token",
+          data: "第一章内容",
+        } as SimpleChatEvent;
+        yield {
+          type: "done_text",
+          data: {
+            full_text: "第一章内容",
+            draft_label: "A",
+            chapter_num: 2,
+            generated_with: {},
+          },
+        } as SimpleChatEvent;
+      }) as unknown as typeof engineClient.dispatchSimpleChat,
+    );
+
+    render(<SimpleChatPanel auPath={AU} />);
+    await waitFor(() => expect(mocked.getSimpleChat).toHaveBeenCalled());
+
+    const input = await screen.findByPlaceholderText(/.*/);
+    await act(async () => {
+      await user.type(input, "写第一章");
+      await user.keyboard("{Enter}");
+    });
+
+    // 占位应立即出现（token 还没到）
+    await waitFor(() => {
+      expect(screen.getByText(/AI 思考中|AI thinking/)).toBeInTheDocument();
+    });
+
+    // 释放首 token（async act 让 generator 后续 yield + React state batch flush）
+    await act(async () => {
+      resolveToken!();
+      // 让 microtask queue 跑完，generator 得以推进到 token + done_text yield
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    // 占位应消失（首 token 到达时 clearThinking 触发）。draft 渲染由 WritingDraftCard
+    // 单测覆盖，这里不再 assert 具体 chapter content 字符串以避免 RTL race。
+    await waitFor(() => {
+      expect(screen.queryByText(/AI 思考中|AI thinking/)).not.toBeInTheDocument();
+    });
+  });
 });

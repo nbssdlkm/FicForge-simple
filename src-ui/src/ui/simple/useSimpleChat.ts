@@ -72,6 +72,8 @@ export interface UseSimpleChatResult {
   togglePreviewExpanded: (id: string) => void;
   /** 添加系统消息（提示/警告/错误条幅）。 */
   appendSystemMessage: (tone: SystemTone, content: string) => string;
+  /** 删除指定 id 的消息。 */
+  removeMessage: (id: string) => void;
   /** 清空（AU 切换内部已自动调，这里暴露给"清除聊天"按钮）。 */
   clearMessages: () => void;
 }
@@ -347,6 +349,10 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
     [appendMessage],
   );
 
+  const removeMessage = useCallback((id: string) => {
+    setMessages((prev) => prev.filter((m) => m.id !== id));
+  }, []);
+
   const clearMessages = useCallback(() => {
     setMessages([]);
   }, []);
@@ -369,6 +375,7 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
     appendSettingPreviewMessage,
     togglePreviewExpanded,
     appendSystemMessage,
+    removeMessage,
     clearMessages,
   };
 }

@@ -122,7 +122,20 @@ export function SimpleChatPanel({
       const chapterNum = pendingChapterNum ?? 1;
       let draftId: string | null = null;
 
+      // 立即 append thinking placeholder，首个 token / tool_call 到达时移除
+      const thinkingId = chat.appendSystemMessage(
+        "info",
+        t("simple.thinking.label", { defaultValue: "AI 思考中…" }),
+      );
+      let thinkingCleared = false;
+      const clearThinking = () => {
+        if (thinkingCleared) return;
+        chat.removeMessage(thinkingId);
+        thinkingCleared = true;
+      };
+
       const ensureDraft = (): string => {
+        clearThinking();
         if (!draftId) {
           draftId = chat.appendDraftMessage({ chapterNum });
         }
@@ -143,6 +156,7 @@ export function SimpleChatPanel({
             chat.appendDraftChunk(id, chunk);
           },
           onToolCall: (toolName, toolArgs, _toolCallId) => {
+            clearThinking();
             if (toolName === SIMPLE_TOOL_SHOW_CHAPTER) {
               const num = Number(toolArgs.chapter_num);
               if (Number.isFinite(num) && num > 0) {
@@ -177,6 +191,7 @@ export function SimpleChatPanel({
             chat.setDraftStatus(id, "pending");
           },
           onDoneTools: () => {
+            clearThinking();
             // tool calls 已在 onToolCall 里逐个 append；done_tools 仅作为流结束信号。
             // 混合 chunk 防御：若 LLM 先 stream 一段 text 再改主意 emit tool（罕见但
             // OpenAI 协议允许），ensureDraft 已建过空 draft，要 discard 掉避免它永远
@@ -186,6 +201,7 @@ export function SimpleChatPanel({
             }
           },
           onError: (data) => {
+            clearThinking();
             const codeSuffix = data.error_code ? `[${data.error_code}] ` : "";
             const partialSuffix = data.partial_draft_label
               ? t("simple.error.partialSavedAs", {
@@ -201,6 +217,7 @@ export function SimpleChatPanel({
             }
           },
           onCancelled: () => {
+            clearThinking();
             if (draftId) chat.setDraftStatus(draftId, "discarded");
           },
         },

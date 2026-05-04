@@ -1270,5 +1270,10 @@
       "startWriting": "开始写作",
       "untitled": "未命名章节"
     }
+  },
+  "simple": {
+    "thinking": {
+      "label": "AI 思考中…"
+    }
   }
 }

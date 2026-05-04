@@ -35,6 +35,57 @@ function _count(text: string, llm_config: unknown): { count: number; is_estimate
 // build_system_prompt（P0 + 规则）
 // ===========================================================================
 
+/**
+ * FicForge Lite 简版 system prompt — 对话式人设 + 意图分类 + 续写细则。
+ *
+ * 跟 build_system_prompt 区别：
+ *  - 用 SIMPLE_CHAT_SYSTEM 替换 SYSTEM_NOVELIST + CONFLICT_RESOLUTION_RULES +
+ *    FORESHADOWING_RULES + GENERIC_RULES（这些续写专属规则已融进 SIMPLE_CHAT_SYSTEM）
+ *  - 保留 PINNED_CONTEXT（P0 铁律）+ 视角 / 情感 / custom_instructions（writing_style）
+ *
+ * 主仓库 build_system_prompt 0 改动（fork 隔离原则，D-0044）。
+ */
+export function build_system_prompt_simple(project: Project, language = "zh"): string {
+  const P = getPrompts(language as "zh" | "en");
+  const ws = project.writing_style;
+  const chapterLength = project.chapter_length ?? 1500;
+  const chapterLengthMax = Math.trunc(chapterLength * 1.3);
+
+  const parts: string[] = [
+    P.SIMPLE_CHAT_SYSTEM
+      .replace("{chapter_length}", String(chapterLength))
+      .replace("{chapter_length_max}", String(chapterLengthMax)),
+  ];
+
+  // P0 铁律（add_pinned_context 在简版仍有效，build_system_prompt:47-51 一致）
+  const pinned = project.pinned_context ?? [];
+  if (pinned.length > 0) {
+    const lines = pinned.map((p) => `- ${p}`).join("\n");
+    parts.push(P.PINNED_CONTEXT_HEADER.replace("{lines}", lines));
+  }
+
+  // 视角（update_writing_style 仍有效）
+  const pVal = ws?.perspective ?? "third_person";
+  if (pVal === "first_person") {
+    const pov = ws?.pov_character || (language === "zh" ? "主角" : "protagonist");
+    parts.push(P.PERSPECTIVE_FIRST_PERSON.split("{pov}").join(pov));
+  } else {
+    parts.push(P.PERSPECTIVE_THIRD_PERSON);
+  }
+
+  // 情感风格
+  const eVal = ws?.emotion_style ?? "implicit";
+  parts.push(eVal === "explicit" ? P.EMOTION_EXPLICIT : P.EMOTION_IMPLICIT);
+
+  // custom_instructions
+  const custom = ws?.custom_instructions ?? "";
+  if (custom) {
+    parts.push(P.CUSTOM_INSTRUCTIONS_HEADER.replace("{custom}", custom));
+  }
+
+  return parts.join("\n\n");
+}
+
 export function build_system_prompt(
   project: Project,
   trim_custom = false,
@@ -623,7 +674,7 @@ export async function assemble_context_simple(
   const contextWindow = get_context_window(project);
   report.context_window = contextWindow;
 
-  const systemPrompt = build_system_prompt(project, false, language);
+  const systemPrompt = build_system_prompt_simple(project, language);
   const sysTc = _count(systemPrompt, llm);
   const systemTokens = sysTc.count;
   report.is_fallback_estimate = sysTc.is_estimate;
@@ -692,14 +743,14 @@ export async function assemble_context_simple(
     parts.push(P.SIMPLE_SECTION_CONFIRMED_CHAPTERS + "\n" + blocks.join("\n\n"));
   }
 
-  // 当前指令（CURRENT_STATUS + CONTINUE_WRITING + 字数提醒，不含 facts/focus）
+  // 当前指令：简版是对话式 — 不再无条件包"## 请续写"，让 system prompt 里的意图分类
+  // 自己判断（写章节 / show / modify / 闲聊）。CURRENT_STATUS 仍保留，告诉 LLM 现在
+  // 是第几章方便它选 chapter_num。WORD_COUNT_REMINDER 已融进 SIMPLE_CHAT_SYSTEM 的
+  // "续写时的细则"段。
   const instructionParts: string[] = [];
   const currentCh = state.current_chapter ?? 1;
   instructionParts.push(P.CURRENT_STATUS.replace("{current_ch}", String(currentCh)));
-  instructionParts.push(P.CONTINUE_WRITING.replace("{user_input}", user_input));
-  if (chapterLength) {
-    instructionParts.push(P.WORD_COUNT_REMINDER.replace("{chapter_length}", String(chapterLength)));
-  }
+  instructionParts.push(`## 用户消息\n${user_input}`);
   parts.push(instructionParts.join("\n\n"));
 
   const userContent = parts.join("\n\n");

@@ -1270,5 +1270,10 @@
       "startWriting": "Start Writing",
       "untitled": "Untitled chapter"
     }
+  },
+  "simple": {
+    "thinking": {
+      "label": "AI thinking\u2026"
+    }
   }
 }
