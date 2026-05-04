@@ -14,6 +14,7 @@ export type SimpleMessageKind =
   | "assistant"
   | "writing-draft"
   | "tool-call"
+  | "tool-result"
   | "chapter-preview"
   | "setting-preview"
   | "system";
@@ -42,12 +43,49 @@ export interface SimpleUserMessage {
   content: string;
 }
 
+/**
+ * agent loop 中 LLM 一轮调用产出的单个 tool call。
+ * args 保持 stringified JSON 以跟 OpenAI tool_calls 协议一致 ——
+ * 转 OpenAI history 时无需二次序列化；从 LLM stream tool_call_deltas 累积出来时也是字符串。
+ * Phase 1 MVP 只在 read-only tool（show_chapter / show_setting）的 assistant 消息上挂；
+ * mutating tool 走 tool-call kind（用户 confirm 路径），保留旧版渲染 ToolCallCard 的语义。
+ */
+export interface SimpleAssistantToolCall {
+  id: string;
+  name: string;
+  /** stringified JSON，例如 '{"chapterNum":5}'。 */
+  args: string;
+}
+
 export interface SimpleAssistantMessage {
   id: string;
   kind: "assistant";
   timestamp: string;
-  /** AI chat_reply tool 返回的纯文本回答（闲聊 / 元问题 / 澄清反问）。 */
+  /** AI chat_reply tool 返回的纯文本回答（闲聊 / 元问题 / 澄清反问）。
+   * agent loop 中携带 toolCalls 的 assistant 消息 content 可为空字符串。 */
   content: string;
+  /** agent loop 一轮 LLM 决定调用的工具（read-only 自动 fetch / 或缺 args 触发 LLM 重试）；
+   * 持久化进 chat.yaml 让 reload 后 LLM 能从 history 还原完整 reasoning 链路。
+   * 旧 schema reload 出来此字段为 undefined（向后兼容）。 */
+  toolCalls?: SimpleAssistantToolCall[];
+}
+
+/**
+ * agent loop 中 engine 自动 fetch read-only tool 的结果，注入 chat history 喂给下一轮 LLM。
+ * 跟 OpenAI `{role:"tool", tool_call_id, content}` 协议一一对应。
+ * UI 不直接渲染（信息已经在 chapter-preview / setting-preview card 里展示），
+ * 但会进 chat-to-llm 转换让 LLM 看到工具结果。
+ */
+export interface SimpleToolResultMessage {
+  id: string;
+  kind: "tool-result";
+  timestamp: string;
+  /** 对应 SimpleAssistantToolCall.id，让 LLM 把 result 串到自己上一轮的 tool_call。 */
+  toolCallId: string;
+  toolName: string;
+  /** 工具执行返回内容（章节正文 / 设定文件原文 / FILE_NOT_FOUND / TOOL_ARGS_INVALID 等）。 */
+  content: string;
+  errorMessage?: string;
 }
 
 export interface SimpleWritingDraftMessage {
@@ -117,6 +155,7 @@ export type SimpleChatMessage =
   | SimpleAssistantMessage
   | SimpleWritingDraftMessage
   | SimpleToolCallMessage
+  | SimpleToolResultMessage
   | SimpleChapterPreviewMessage
   | SimpleSettingPreviewMessage
   | SimpleSystemMessage;

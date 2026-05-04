@@ -177,6 +177,11 @@ export function SimpleChatHistory({
                   onToggleExpanded={onTogglePreview}
                 />
               );
+            case "tool-result":
+              // agent loop 自动 fetch 的 tool 结果不直接渲染：read-only tool 的内容
+              // 已在对应 chapter-preview / setting-preview card 里展示，避免重复噪音。
+              // 仍留在 messages 数组里供 chat-to-llm 转换把 tool result 喂回 LLM。
+              return null;
             default: {
               // 类型 exhaustive 检查（编译期保证全分支覆盖）
               const _exhaustive: never = message;

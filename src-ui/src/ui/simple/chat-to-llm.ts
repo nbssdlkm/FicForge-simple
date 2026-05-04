@@ -79,7 +79,23 @@ export function chatToOpenAIMessages(messages: SimpleChatMessage[]): OpenAIChatM
         });
         break;
       }
-      // chapter-preview / setting-preview / system → skip
+      case "tool-result":
+        // agent loop 自动 fetch 的 tool 结果。T1 阶段先占位不输出 OpenAI history,
+        // T3（dispatch loop 接通后）会改为 emit `{role:"tool", tool_call_id, content}`，
+        // 同时 case "assistant" 携带 toolCalls 时改 emit `{role:"assistant", tool_calls:[...]}`。
+        // 当前 dispatch 还是单轮架构，不会产生 tool-result 消息，T1 占位等 T3 启用。
+        break;
+      case "chapter-preview":
+      case "setting-preview":
+      case "system":
+        // UI 操作 / 噪音消息，对 LLM 无意义；显式 fall-through 不进 history。
+        break;
+      default: {
+        // exhaustive 检查：union 加新成员时编译期强制处理（v4-pro review P1 修复）。
+        const _exhaustive: never = msg;
+        void _exhaustive;
+        break;
+      }
     }
   }
   return result;

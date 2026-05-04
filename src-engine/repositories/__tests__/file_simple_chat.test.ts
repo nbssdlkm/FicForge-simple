@@ -66,6 +66,126 @@ describe("FileSimpleChatRepository", () => {
     expect((loaded.messages[2].toolArgs as Record<string, unknown>).filename).toBe("Alice.md");
   });
 
+  it("round-trip 保留 assistant.toolCalls + tool-result kind 不丢字段（agent MVP T1）", async () => {
+    // engine 持久化对 message 形状是透明的（envelope `[key:string]: unknown` 透传），
+    // 所以新 kind / 新 optional 字段不需要改 engine 代码 —— 这个测试是闭环证明。
+    const messages: SimpleChatMessageEnvelope[] = [
+      {
+        id: "smplmsg-A",
+        timestamp: "2026-05-04T12:00:00Z",
+        kind: "user",
+        content: "看一下第 5 章和 Alice 的设定",
+      },
+      {
+        id: "smplmsg-B",
+        timestamp: "2026-05-04T12:00:05Z",
+        kind: "assistant",
+        content: "",
+        toolCalls: [
+          { id: "call_001", name: "show_chapter", args: '{"chapterNum":5}' },
+          { id: "call_002", name: "show_setting", args: '{"filePath":"characters/Alice.md"}' },
+        ],
+      },
+      {
+        id: "smplmsg-C",
+        timestamp: "2026-05-04T12:00:06Z",
+        kind: "tool-result",
+        toolCallId: "call_001",
+        toolName: "show_chapter",
+        content: "第五章正文...",
+      },
+      {
+        id: "smplmsg-D",
+        timestamp: "2026-05-04T12:00:06Z",
+        kind: "tool-result",
+        toolCallId: "call_002",
+        toolName: "show_setting",
+        content: "FILE_NOT_FOUND",
+        errorMessage: "characters/Alice.md 不存在",
+      },
+      {
+        id: "smplmsg-E",
+        timestamp: "2026-05-04T12:00:10Z",
+        kind: "assistant",
+        content: "我看了第 5 章，但 Alice 的设定文件还没有，要不要我帮你建？",
+      },
+    ];
+
+    await repo.save("au-agent", messages);
+    const loaded = await repo.get("au-agent");
+
+    expect(loaded.messages).toHaveLength(5);
+
+    // assistant 消息的 toolCalls 完整保留（包括 stringified args）
+    const assistantWithTools = loaded.messages[1] as Record<string, unknown>;
+    expect(assistantWithTools.kind).toBe("assistant");
+    expect(assistantWithTools.content).toBe("");
+    const toolCalls = assistantWithTools.toolCalls as Array<Record<string, string>>;
+    expect(toolCalls).toHaveLength(2);
+    expect(toolCalls[0]).toEqual({ id: "call_001", name: "show_chapter", args: '{"chapterNum":5}' });
+    expect(toolCalls[1]).toEqual({
+      id: "call_002",
+      name: "show_setting",
+      args: '{"filePath":"characters/Alice.md"}',
+    });
+
+    // tool-result kind 完整保留所有必填 + optional 字段
+    const successResult = loaded.messages[2] as Record<string, unknown>;
+    expect(successResult.kind).toBe("tool-result");
+    expect(successResult.toolCallId).toBe("call_001");
+    expect(successResult.toolName).toBe("show_chapter");
+    expect(successResult.content).toBe("第五章正文...");
+    expect(successResult.errorMessage).toBeUndefined();
+
+    const errorResult = loaded.messages[3] as Record<string, unknown>;
+    expect(errorResult.kind).toBe("tool-result");
+    expect(errorResult.content).toBe("FILE_NOT_FOUND");
+    expect(errorResult.errorMessage).toBe("characters/Alice.md 不存在");
+
+    // 最后的总结 assistant 消息没有 toolCalls 字段（保持闲聊兼容）
+    const replyOnly = loaded.messages[4] as Record<string, unknown>;
+    expect(replyOnly.kind).toBe("assistant");
+    expect(replyOnly.toolCalls).toBeUndefined();
+  });
+
+  it("旧版 schema reload（assistant 无 toolCalls / 无 tool-result 消息）安全兼容（agent MVP T1）", async () => {
+    // 模拟 commit 6beb720 之前生成的 chat.yaml：assistant 没有 toolCalls 字段
+    const path = "au-legacy/.well-known/simple-chat.yaml";
+    await adapter.mkdir("au-legacy/.well-known");
+    // ISO 时间戳带引号防 yaml 解析成 Date 对象 ——
+    // file_simple_chat 校验 `typeof timestamp === "string"`，未带引号会被丢弃。
+    // 仓库自己的 save 路径走 yaml.dump 会自动加引号，所以这里完整模拟"上一版本写出来的
+    // 合法文件"（带引号 ISO 时间戳）；本测试仅校验缺 toolCalls / 缺 tool-result 的旧
+    // schema 能正常 reload，不验证无引号时间戳的降级路径（那已被 "缺 id / timestamp /
+    // kind 的 message 在 load 时被丢弃" 用例覆盖）。
+    await adapter.writeFile(
+      path,
+      [
+        "version: 1",
+        "au_path: au-legacy",
+        'created_at: "2026-05-01T10:00:00Z"',
+        'updated_at: "2026-05-01T10:00:00Z"',
+        "messages:",
+        "  - id: legacy-1",
+        '    timestamp: "2026-05-01T10:00:00Z"',
+        "    kind: user",
+        "    content: hey",
+        "  - id: legacy-2",
+        '    timestamp: "2026-05-01T10:00:05Z"',
+        "    kind: assistant",
+        "    content: 你好，要不要写第一章？",
+      ].join("\n"),
+    );
+
+    const loaded = await repo.get("au-legacy");
+    expect(loaded.messages).toHaveLength(2);
+    const legacyAssistant = loaded.messages[1] as Record<string, unknown>;
+    expect(legacyAssistant.kind).toBe("assistant");
+    expect(legacyAssistant.content).toBe("你好，要不要写第一章？");
+    // 关键：缺 toolCalls 字段读出来是 undefined（不崩、不补默认）
+    expect(legacyAssistant.toolCalls).toBeUndefined();
+  });
+
   it("save 多次只保留最后一次（全量替换语义）", async () => {
     await repo.save("au2", [
       { id: "a", timestamp: "t1", kind: "user", content: "first" },
