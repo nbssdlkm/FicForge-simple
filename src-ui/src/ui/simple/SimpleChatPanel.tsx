@@ -182,6 +182,12 @@ export function SimpleChatPanel({
             const id = ensureDraft();
             chat.appendDraftChunk(id, chunk);
           },
+          onToolResult: ({ toolCallId, toolName, content, errorMessage }) => {
+            // agent loop 自动 fetch 的工具结果 → 落 chat.yaml 让 reload 后 LLM 看到
+            // 完整 reasoning 链路。dispatch 已把 result 注入 internalHistory 喂下一
+            // 轮 LLM，这里仅持久化。
+            chat.appendToolResultMessage({ toolCallId, toolName, content, errorMessage });
+          },
           onToolCall: (toolName, toolArgs, _toolCallId) => {
             clearThinking();
             if (toolName === "chat_reply") {

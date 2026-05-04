@@ -22,6 +22,18 @@ export interface SimpleDispatchCallbacks {
   onToken: (chunk: string) => void;
   /** 单个完整 tool call（tool 路径，每次 done_tools 前 emit 一次/个）。 */
   onToolCall: (toolName: string, toolArgs: Record<string, unknown>, toolCallId: string) => void;
+  /**
+   * agent loop 自动 fetch read-only tool 的结果（show_chapter / show_setting）。
+   * UI 持久化为 SimpleToolResultMessage 进 chat.yaml，让 reload 后 LLM 能从 history
+   * 还原完整 reasoning 链路。dispatch 已注入 internalHistory 喂下一轮 LLM，UI 不
+   * 需要做任何回灌，仅作持久化用途。
+   */
+  onToolResult?: (data: {
+    toolCallId: string;
+    toolName: string;
+    content: string;
+    errorMessage?: string;
+  }) => void;
   /** write 路径完成：full_text + draft_label + generated_with 已写到 draft 文件。 */
   onDoneText: (data: {
     full_text: string;
@@ -117,6 +129,14 @@ export function useSimpleDispatch(auPath: string): UseSimpleDispatchResult {
                 safeParseArgs(ev.data.function.arguments),
                 ev.data.id,
               );
+              break;
+            case "tool_result":
+              callbacks.onToolResult?.({
+                toolCallId: ev.data.tool_call_id,
+                toolName: ev.data.tool_name,
+                content: ev.data.content,
+                ...(ev.data.error_message !== undefined ? { errorMessage: ev.data.error_message } : {}),
+              });
               break;
             case "done_text":
               callbacks.onDoneText(ev.data);

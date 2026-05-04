@@ -15,12 +15,14 @@ vi.mock("../../config/simple_features.js", () => ({
     disableFactsExtraction: true,
     disableChapterSummary: true,
   },
+  // agent loop 最大轮数 —— 测试用 5 跟生产一致；某些 case 想测边界用 vi.doMock 覆盖
+  SIMPLE_AGENT_MAX_ITER: 5,
 }));
 
 import {
   dispatch_simple_chat,
+  SIMPLE_TOOL_CHAT_REPLY,
   SIMPLE_TOOL_SHOW_CHAPTER,
-  SIMPLE_TOOL_SHOW_SETTING,
   type SimpleChatEvent,
 } from "../simple_chat_dispatch.js";
 import { createProject, createLLMConfig } from "../../domain/project.js";
@@ -97,39 +99,42 @@ describe("dispatch_simple_chat", () => {
     expect(drafts[0].content.trimEnd()).toBe("Hello world!");
   });
 
-  it("tool 路径：finish='tool_calls' → tool_call events + done_tools，不写 draft", async () => {
+  it("terminal tool 路径：finish='tool_calls' chat_reply → tool_call + done_tools，不写 draft（agent MVP T4）", async () => {
+    // 用 chat_reply 触发 terminal break（show_* read-only 会 continue 进 iter 1+）。
+    // 测协议：finalizeToolCalls 把跨 chunk arguments 字符串拼回完整，emit 顺序为
+    // tool_call → done_tools，不应写 draft（仅 text 路径才落 draft）。
     const adapter = new MockAdapter();
     const provider = makeStreamProvider([
       {
         delta: "",
         tool_call_deltas: [{
           index: 0, id: "call_1", type: "function",
-          function: { name: SIMPLE_TOOL_SHOW_CHAPTER, arguments: "" },
+          function: { name: SIMPLE_TOOL_CHAT_REPLY, arguments: "" },
         }],
         is_final: false, input_tokens: 50, output_tokens: null, finish_reason: null,
       },
       {
         delta: "",
-        tool_call_deltas: [{ index: 0, function: { arguments: '{"chapter' } }],
+        tool_call_deltas: [{ index: 0, function: { arguments: '{"content":"hi ' } }],
         is_final: false, input_tokens: null, output_tokens: null, finish_reason: null,
       },
       {
         delta: "",
-        tool_call_deltas: [{ index: 0, function: { arguments: '_num":3}' } }],
+        tool_call_deltas: [{ index: 0, function: { arguments: 'there"}' } }],
         is_final: false, input_tokens: null, output_tokens: null, finish_reason: null,
       },
       { delta: "", is_final: true, input_tokens: null, output_tokens: 12, finish_reason: "tool_calls" },
     ]);
 
-    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看第 3 章")));
+    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "嘿")));
 
     expect(events.find((e) => e.type === "done_text")).toBeUndefined();
     const doneTools = events.find((e) => e.type === "done_tools");
     expect(doneTools).toBeDefined();
     if (doneTools && doneTools.type === "done_tools") {
       expect(doneTools.data.tool_calls).toHaveLength(1);
-      expect(doneTools.data.tool_calls[0].function.name).toBe(SIMPLE_TOOL_SHOW_CHAPTER);
-      expect(doneTools.data.tool_calls[0].function.arguments).toBe('{"chapter_num":3}');
+      expect(doneTools.data.tool_calls[0].function.name).toBe(SIMPLE_TOOL_CHAT_REPLY);
+      expect(doneTools.data.tool_calls[0].function.arguments).toBe('{"content":"hi there"}');
     }
 
     const toolCallEvents = events.filter((e) => e.type === "tool_call");
@@ -139,27 +144,31 @@ describe("dispatch_simple_chat", () => {
     expect(drafts).toHaveLength(0);
   });
 
-  it("多个 tool calls 按 index 拼装", async () => {
+  it("多个 tool calls 按 index 拼装（agent MVP T4：terminal 路径用 chat_reply 兜底）", async () => {
+    // 测协议机制：tool_call_deltas 多个 index 同 chunk → finalizeToolCalls 按 index
+    // 排序拼回。chat_reply 触发 terminal break，混调 read-only 时 dispatch 把所有
+    // tool_call 都 emit 给 UI（plan §三：chat_reply 路径 emit 全部 tool_call 让 UI
+    // 看到完整 LLM 决策，不区分谁是 chat_reply）。
     const adapter = new MockAdapter();
     const provider = makeStreamProvider([
       {
         delta: "",
         tool_call_deltas: [
           { index: 0, id: "c0", type: "function", function: { name: SIMPLE_TOOL_SHOW_CHAPTER, arguments: '{"chapter_num":1}' } },
-          { index: 1, id: "c1", type: "function", function: { name: SIMPLE_TOOL_SHOW_SETTING, arguments: '{"file_path":"characters/Alice.md"}' } },
+          { index: 1, id: "c1", type: "function", function: { name: SIMPLE_TOOL_CHAT_REPLY, arguments: '{"content":"看完了第一章"}' } },
         ],
         is_final: false, input_tokens: 0, output_tokens: null, finish_reason: null,
       },
       { delta: "", is_final: true, input_tokens: null, output_tokens: 0, finish_reason: "tool_calls" },
     ]);
 
-    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看第 1 章 + 看 Alice")));
+    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看第 1 章 + 闲聊")));
     const doneTools = events.find((e) => e.type === "done_tools");
     expect(doneTools).toBeDefined();
     if (doneTools && doneTools.type === "done_tools") {
       expect(doneTools.data.tool_calls).toHaveLength(2);
       expect(doneTools.data.tool_calls[0].function.name).toBe(SIMPLE_TOOL_SHOW_CHAPTER);
-      expect(doneTools.data.tool_calls[1].function.name).toBe(SIMPLE_TOOL_SHOW_SETTING);
+      expect(doneTools.data.tool_calls[1].function.name).toBe(SIMPLE_TOOL_CHAT_REPLY);
     }
   });
 
@@ -181,26 +190,28 @@ describe("dispatch_simple_chat", () => {
   });
 
   it("name 跨 chunk 重发不重复（applyToolDelta 用 = 而非 += 防御非标实现）", async () => {
+    // 用 chat_reply 触发 terminal 让 done_tools emit；测试焦点是 applyToolDelta 拼接
+    // 行为，与具体 tool 名无关。
     const adapter = new MockAdapter();
     const provider = makeStreamProvider([
       {
         delta: "",
-        tool_call_deltas: [{ index: 0, id: "x", type: "function", function: { name: "show_chapter", arguments: "" } }],
+        tool_call_deltas: [{ index: 0, id: "x", type: "function", function: { name: SIMPLE_TOOL_CHAT_REPLY, arguments: "" } }],
         is_final: false, input_tokens: 0, output_tokens: null, finish_reason: null,
       },
-      // 非标实现把 name 在第二片再发一次（不应该拼成 "show_chaptershow_chapter"）
+      // 非标实现把 name 在第二片再发一次（不应该拼成 "chat_replychat_reply"）
       {
         delta: "",
-        tool_call_deltas: [{ index: 0, function: { name: "show_chapter", arguments: '{"chapter_num":2}' } }],
+        tool_call_deltas: [{ index: 0, function: { name: SIMPLE_TOOL_CHAT_REPLY, arguments: '{"content":"hi"}' } }],
         is_final: false, input_tokens: null, output_tokens: null, finish_reason: null,
       },
       { delta: "", is_final: true, input_tokens: null, output_tokens: 0, finish_reason: "tool_calls" },
     ]);
-    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看")));
+    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "嘿")));
     const doneTools = events.find((e) => e.type === "done_tools");
     expect(doneTools).toBeDefined();
     if (doneTools && doneTools.type === "done_tools") {
-      expect(doneTools.data.tool_calls[0].function.name).toBe("show_chapter");
+      expect(doneTools.data.tool_calls[0].function.name).toBe(SIMPLE_TOOL_CHAT_REPLY);
     }
   });
 
@@ -334,13 +345,464 @@ describe("dispatch_simple_chat", () => {
     }
   });
 
+  // ===========================================================================
+  // agent MVP T4 — multi-iter agent loop
+  // ===========================================================================
+
+  /** 多 iter mock provider：每次调 generateStream 按 callIndex 取下一组 chunks。
+   * 用于模拟 agent loop 多轮 LLM call —— 每轮 LLM 看到不同 internalHistory 决定不同输出。 */
+  function makeMultiIterProvider(iterChunks: LLMChunk[][]): LLMProvider {
+    let callIndex = 0;
+    return {
+      async generate(): Promise<LLMResponse> {
+        return { content: "", model: "mock", input_tokens: 0, output_tokens: 0, finish_reason: "stop" };
+      },
+      async *generateStream(): AsyncIterable<LLMChunk> {
+        const chunks = iterChunks[callIndex] ?? [];
+        callIndex++;
+        for (const c of chunks) yield c;
+      },
+    };
+  }
+
+  it("agent loop case 1: show_chapter 命中 → tool_result emit + 注 history → 下一轮 chat_reply terminal", async () => {
+    // 准备：au_test/chapters/main/ 已有第 1 章
+    const adapter = new MockAdapter();
+    await adapter.mkdir("au_test/chapters/main");
+    await adapter.writeFile(
+      "au_test/chapters/main/ch0001.md",
+      "---\nau_id: au_test\nchapter_num: 1\nrevision: 1\nfinalized_at: '2026-05-01T10:00:00Z'\nshow_in_text: true\n---\n第一章正文：夜色低垂...",
+    );
+
+    const provider = makeMultiIterProvider([
+      // iter 0: LLM 调 show_chapter(1)
+      [
+        {
+          delta: "",
+          tool_call_deltas: [{
+            index: 0, id: "tc_show", type: "function",
+            function: { name: SIMPLE_TOOL_SHOW_CHAPTER, arguments: '{"chapter_num":1}' },
+          }],
+          is_final: false, input_tokens: 50, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 5, finish_reason: "tool_calls" },
+      ],
+      // iter 1: LLM 看到 tool_result 决定 chat_reply
+      [
+        {
+          delta: "",
+          tool_call_deltas: [{
+            index: 0, id: "tc_reply", type: "function",
+            function: { name: SIMPLE_TOOL_CHAT_REPLY, arguments: '{"content":"我看到第 1 章了，要我接着写吗？"}' },
+          }],
+          is_final: false, input_tokens: 200, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 20, finish_reason: "tool_calls" },
+      ],
+    ]);
+
+    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看第 1 章")));
+
+    // 期望：iter 0 emit tool_call(show_chapter) + tool_result + iter 1 emit tool_call(chat_reply) + done_tools terminal
+    const toolCallEvents = events.filter((e) => e.type === "tool_call");
+    expect(toolCallEvents).toHaveLength(2);
+    expect(toolCallEvents[0].type === "tool_call" && toolCallEvents[0].data.function.name).toBe(SIMPLE_TOOL_SHOW_CHAPTER);
+    expect(toolCallEvents[1].type === "tool_call" && toolCallEvents[1].data.function.name).toBe(SIMPLE_TOOL_CHAT_REPLY);
+
+    const toolResultEvents = events.filter((e) => e.type === "tool_result");
+    expect(toolResultEvents).toHaveLength(1);
+    if (toolResultEvents[0].type === "tool_result") {
+      expect(toolResultEvents[0].data.tool_call_id).toBe("tc_show");
+      expect(toolResultEvents[0].data.tool_name).toBe(SIMPLE_TOOL_SHOW_CHAPTER);
+      // get_content_only 剥 frontmatter 后剩正文
+      expect(toolResultEvents[0].data.content).toContain("夜色低垂");
+      expect(toolResultEvents[0].data.error_message).toBeUndefined();
+    }
+
+    // terminal done_tools (只 emit 一次，对应 chat_reply iter)
+    const doneTools = events.filter((e) => e.type === "done_tools");
+    expect(doneTools).toHaveLength(1);
+    if (doneTools[0].type === "done_tools") {
+      expect(doneTools[0].data.tool_calls[0].function.name).toBe(SIMPLE_TOOL_CHAT_REPLY);
+    }
+
+    // 不应落 draft（无 text 路径）
+    const drafts = await new FileDraftRepository(adapter).list_by_chapter("au_test", 1);
+    expect(drafts).toHaveLength(0);
+  });
+
+  it("agent loop case 2: show_setting NOT_FOUND → tool_result error + 注 history → 下一轮 create_character_file PENDING", async () => {
+    // 用户问"建 Alice 设定"；LLM 先 show_setting('characters/Alice.md') → NOT_FOUND →
+    // 下一轮 LLM 改用 create_character_file 带全 args → emit ToolCallCard + break PENDING
+    const adapter = new MockAdapter();
+
+    const provider = makeMultiIterProvider([
+      // iter 0: show_setting Alice
+      [
+        {
+          delta: "",
+          tool_call_deltas: [{
+            index: 0, id: "tc_show", type: "function",
+            function: { name: "show_setting", arguments: '{"file_path":"characters/Alice.md"}' },
+          }],
+          is_final: false, input_tokens: 50, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 5, finish_reason: "tool_calls" },
+      ],
+      // iter 1: create_character_file with all required args
+      [
+        {
+          delta: "",
+          tool_call_deltas: [{
+            index: 0, id: "tc_create", type: "function",
+            function: {
+              name: "create_character_file",
+              arguments: '{"name":"Alice","content":"# Alice\\n银发女剑客"}',
+            },
+          }],
+          is_final: false, input_tokens: 200, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 30, finish_reason: "tool_calls" },
+      ],
+    ]);
+
+    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "建 Alice 设定")));
+
+    // tool_result 应 emit FILE_NOT_FOUND
+    const trEvents = events.filter((e) => e.type === "tool_result");
+    expect(trEvents).toHaveLength(1);
+    if (trEvents[0].type === "tool_result") {
+      expect(trEvents[0].data.content).toBe("FILE_NOT_FOUND");
+      expect(trEvents[0].data.error_message).toContain("Alice.md 不存在");
+    }
+
+    // 第二轮 mutating tool emit + done_tools terminal (PENDING_USER_CONFIRM)
+    const tcEvents = events.filter((e) => e.type === "tool_call");
+    expect(tcEvents).toHaveLength(2);
+    if (tcEvents[1].type === "tool_call") {
+      expect(tcEvents[1].data.function.name).toBe("create_character_file");
+    }
+    expect(events.filter((e) => e.type === "done_tools")).toHaveLength(1);
+
+    // 不应自动落 mutating tool 副作用：dispatch 只产出意图，写盘走 confirm 路径
+    expect(await adapter.exists("au_test/characters/Alice.md")).toBe(false);
+  });
+
+  it("agent loop case 3: max_iter 触达（read-only 死循环）→ AGENT_MAX_ITERATIONS error", async () => {
+    const adapter = new MockAdapter();
+    // 准备 5 章（够 LLM 一直 show 不同章）
+    await adapter.mkdir("au_test/chapters/main");
+    for (let n = 1; n <= 5; n++) {
+      await adapter.writeFile(
+        `au_test/chapters/main/ch${String(n).padStart(4, "0")}.md`,
+        `---\nau_id: au_test\nchapter_num: ${n}\nrevision: 1\nfinalized_at: '2026-05-01T10:00:00Z'\nshow_in_text: true\n---\n第${n}章...`,
+      );
+    }
+    // 每 iter LLM 都调 show_chapter(N)，N 递增（构造死循环）
+    const iterChunks: LLMChunk[][] = [];
+    for (let i = 0; i < 6; i++) {
+      // 比 SIMPLE_AGENT_MAX_ITER=5 多准备一组防 mock 不够；正常 5 轮后 dispatch 退出
+      iterChunks.push([
+        {
+          delta: "",
+          tool_call_deltas: [{
+            index: 0, id: `tc_show_${i}`, type: "function",
+            function: { name: SIMPLE_TOOL_SHOW_CHAPTER, arguments: `{"chapter_num":${i + 1}}` },
+          }],
+          is_final: false, input_tokens: 50 + i * 10, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 5, finish_reason: "tool_calls" },
+      ]);
+    }
+    const provider = makeMultiIterProvider(iterChunks);
+
+    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看每一章")));
+
+    // 5 个 iter 都 emit show_chapter tool_call + tool_result
+    const tcEvents = events.filter((e) => e.type === "tool_call");
+    expect(tcEvents).toHaveLength(5);
+    const trEvents = events.filter((e) => e.type === "tool_result");
+    expect(trEvents).toHaveLength(5);
+
+    // terminal AGENT_MAX_ITERATIONS error
+    const err = events.find((e) => e.type === "error");
+    expect(err).toBeDefined();
+    if (err && err.type === "error") {
+      expect(err.data.error_code).toBe("AGENT_MAX_ITERATIONS");
+      expect(err.data.partial_draft_label).toBeNull();
+    }
+    // 不 emit done_tools / done_text（terminal 是 error）
+    expect(events.find((e) => e.type === "done_tools")).toBeUndefined();
+    expect(events.find((e) => e.type === "done_text")).toBeUndefined();
+  });
+
+  it("agent loop case 4: mutating tool args 不全（deepseek-v4-pro args=`{}` bug）→ tool_result 注错让 LLM 重试", async () => {
+    // 复现 commit 6beb720 真机 bug：LLM 调 create_character_file 但 args={} →
+    // dispatch validateToolArgs 拦下，注 TOOL_ARGS_INVALID tool_result + 继续 loop。
+    // 第二轮 LLM 看到 error 改用正确 args 重调（emit + PENDING terminal）。
+    const adapter = new MockAdapter();
+    const provider = makeMultiIterProvider([
+      // iter 0: create_character_file with args={}
+      [
+        {
+          delta: "",
+          tool_call_deltas: [{
+            index: 0, id: "tc_bad", type: "function",
+            function: { name: "create_character_file", arguments: "{}" },
+          }],
+          is_final: false, input_tokens: 50, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 3, finish_reason: "tool_calls" },
+      ],
+      // iter 1: 修正 args (name + content)
+      [
+        {
+          delta: "",
+          tool_call_deltas: [{
+            index: 0, id: "tc_good", type: "function",
+            function: {
+              name: "create_character_file",
+              arguments: '{"name":"Bob","content":"# Bob"}',
+            },
+          }],
+          is_final: false, input_tokens: 200, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 15, finish_reason: "tool_calls" },
+      ],
+    ]);
+
+    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "建 Bob")));
+
+    // iter 0 应 emit tool_result 让 UI 看到 LLM 出错重试（不 emit ToolCallCard，避免污染对话流）
+    // tool_call 只 emit 1 次（iter 1 的 valid args 那次）
+    const tcEvents = events.filter((e) => e.type === "tool_call");
+    expect(tcEvents).toHaveLength(1);
+    if (tcEvents[0].type === "tool_call") {
+      expect(tcEvents[0].data.id).toBe("tc_good");
+      expect(JSON.parse(tcEvents[0].data.function.arguments).name).toBe("Bob");
+    }
+
+    const trEvents = events.filter((e) => e.type === "tool_result");
+    expect(trEvents).toHaveLength(1);
+    if (trEvents[0].type === "tool_result") {
+      expect(trEvents[0].data.tool_call_id).toBe("tc_bad");
+      expect(trEvents[0].data.content).toContain("TOOL_ARGS_INVALID");
+      expect(trEvents[0].data.content).toContain("name");
+      expect(trEvents[0].data.content).toContain("content");
+      expect(trEvents[0].data.error_message).toContain("参数不全");
+    }
+
+    expect(events.filter((e) => e.type === "done_tools")).toHaveLength(1);
+  });
+
+  it("agent loop case 6: 单 iter 多个 read-only tool → 顺次 fetch + 多 tool_result 注 history（v4-pro C3 review P2-9）", async () => {
+    // 用户问"看第 1 章和 Alice 的设定"，LLM 一次产 [show_chapter, show_setting] →
+    // 验证 dispatch 顺序 emit 两个 tool_call + 两个 tool_result，并把 assistant 含
+    // 双 tool_calls + 两条 tool role messages 注入 internalHistory。第二轮 LLM
+    // chat_reply 终结。
+    const adapter = new MockAdapter();
+    await adapter.mkdir("au_test/chapters/main");
+    await adapter.writeFile(
+      "au_test/chapters/main/ch0001.md",
+      "---\nau_id: au_test\nchapter_num: 1\nrevision: 1\nfinalized_at: '2026-05-01T10:00:00Z'\nshow_in_text: true\n---\n第一章正文",
+    );
+    await adapter.mkdir("au_test/characters");
+    await adapter.writeFile("au_test/characters/Alice.md", "# Alice\n剑客");
+
+    const provider = makeMultiIterProvider([
+      [
+        {
+          delta: "",
+          tool_call_deltas: [
+            { index: 0, id: "tc_chap", type: "function", function: { name: SIMPLE_TOOL_SHOW_CHAPTER, arguments: '{"chapter_num":1}' } },
+            { index: 1, id: "tc_setting", type: "function", function: { name: "show_setting", arguments: '{"file_path":"characters/Alice.md"}' } },
+          ],
+          is_final: false, input_tokens: 50, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 5, finish_reason: "tool_calls" },
+      ],
+      [
+        {
+          delta: "",
+          tool_call_deltas: [{
+            index: 0, id: "tc_reply", type: "function",
+            function: { name: SIMPLE_TOOL_CHAT_REPLY, arguments: '{"content":"看完了"}' },
+          }],
+          is_final: false, input_tokens: 200, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 10, finish_reason: "tool_calls" },
+      ],
+    ]);
+
+    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看第 1 章 + Alice")));
+
+    // iter 0: 2 tool_call (read-only) + 2 tool_result + iter 1: 1 tool_call (chat_reply) + done_tools
+    const tcEvents = events.filter((e) => e.type === "tool_call");
+    expect(tcEvents).toHaveLength(3);
+    if (tcEvents[0].type === "tool_call") expect(tcEvents[0].data.id).toBe("tc_chap");
+    if (tcEvents[1].type === "tool_call") expect(tcEvents[1].data.id).toBe("tc_setting");
+    if (tcEvents[2].type === "tool_call") expect(tcEvents[2].data.function.name).toBe(SIMPLE_TOOL_CHAT_REPLY);
+
+    const trEvents = events.filter((e) => e.type === "tool_result");
+    expect(trEvents).toHaveLength(2);
+    if (trEvents[0].type === "tool_result") {
+      expect(trEvents[0].data.tool_call_id).toBe("tc_chap");
+      expect(trEvents[0].data.content).toContain("第一章正文");
+    }
+    if (trEvents[1].type === "tool_result") {
+      expect(trEvents[1].data.tool_call_id).toBe("tc_setting");
+      expect(trEvents[1].data.content).toContain("Alice");
+      expect(trEvents[1].data.content).toContain("剑客");
+    }
+
+    // 顺序：tool_call(chap) → tool_result(chap) → tool_call(setting) → tool_result(setting) → tool_call(reply) → done_tools
+    const eventTypes = events.map((e) => e.type);
+    const tcIndices = eventTypes.flatMap((t, i) => t === "tool_call" ? [i] : []);
+    const trIndices = eventTypes.flatMap((t, i) => t === "tool_result" ? [i] : []);
+    expect(tcIndices[0]).toBeLessThan(trIndices[0]);
+    expect(trIndices[0]).toBeLessThan(tcIndices[1]);
+    expect(tcIndices[1]).toBeLessThan(trIndices[1]);
+  });
+
+  it("agent loop case 7: show_chapter CHAPTER_NOT_FOUND → tool_result 含错误码，error_message 非空（executeReadTool 错误分支覆盖）", async () => {
+    const adapter = new MockAdapter();
+    // 不 mkdir chapters；exists 返 false
+    const provider = makeMultiIterProvider([
+      [
+        {
+          delta: "",
+          tool_call_deltas: [{
+            index: 0, id: "tc", type: "function",
+            function: { name: SIMPLE_TOOL_SHOW_CHAPTER, arguments: '{"chapter_num":99}' },
+          }],
+          is_final: false, input_tokens: 0, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 0, finish_reason: "tool_calls" },
+      ],
+      // iter 1: chat_reply 终结
+      [
+        {
+          delta: "",
+          tool_call_deltas: [{
+            index: 0, id: "tc_reply", type: "function",
+            function: { name: SIMPLE_TOOL_CHAT_REPLY, arguments: '{"content":"那一章还没写"}' },
+          }],
+          is_final: false, input_tokens: 100, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 5, finish_reason: "tool_calls" },
+      ],
+    ]);
+
+    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看第 99 章")));
+
+    const tr = events.find((e) => e.type === "tool_result");
+    expect(tr).toBeDefined();
+    if (tr && tr.type === "tool_result") {
+      expect(tr.data.content).toContain("CHAPTER_NOT_FOUND");
+      expect(tr.data.content).toContain("99");
+      expect(tr.data.error_message).toContain("99 章不存在");
+    }
+  });
+
+  it("agent loop case 8: batch retry 含原始 args（v4-pro C3 review P1-7）", async () => {
+    // batch [valid create_character + invalid modify_character]：valid 兄弟收 BATCH_RETRY
+    // 时 content 必须含原始 args 让 LLM 直接拷贝（不依赖记忆）。
+    const adapter = new MockAdapter();
+    const provider = makeMultiIterProvider([
+      [
+        {
+          delta: "",
+          tool_call_deltas: [
+            {
+              index: 0, id: "tc_valid", type: "function",
+              function: { name: "create_character_file", arguments: '{"name":"Alice","content":"# Alice"}' },
+            },
+            {
+              index: 1, id: "tc_invalid", type: "function",
+              function: { name: "modify_character_file", arguments: "{}" },
+            },
+          ],
+          is_final: false, input_tokens: 100, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 10, finish_reason: "tool_calls" },
+      ],
+      // iter 1: chat_reply 兜底（避免 max_iter 导致测试 timeout 等）
+      [
+        {
+          delta: "",
+          tool_call_deltas: [{
+            index: 0, id: "tc_r", type: "function",
+            function: { name: SIMPLE_TOOL_CHAT_REPLY, arguments: '{"content":"嗯"}' },
+          }],
+          is_final: false, input_tokens: 200, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 3, finish_reason: "tool_calls" },
+      ],
+    ]);
+
+    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "Alice + Bob")));
+
+    const trEvents = events.filter((e) => e.type === "tool_result");
+    expect(trEvents).toHaveLength(2);
+
+    // valid tc_valid 收 BATCH_RETRY + 原始 args
+    const validResult = trEvents.find((e) => e.type === "tool_result" && e.data.tool_call_id === "tc_valid");
+    expect(validResult).toBeDefined();
+    if (validResult && validResult.type === "tool_result") {
+      expect(validResult.data.content).toContain("TOOL_BATCH_RETRY");
+      // 原始 args 被附在 content 末尾（防 LLM 重新生成失误）
+      expect(validResult.data.content).toContain("create_character_file");
+      expect(validResult.data.content).toContain("Alice");
+    }
+
+    // invalid tc_invalid 收 ARGS_INVALID + missing fields list
+    const invalidResult = trEvents.find((e) => e.type === "tool_result" && e.data.tool_call_id === "tc_invalid");
+    expect(invalidResult).toBeDefined();
+    if (invalidResult && invalidResult.type === "tool_result") {
+      expect(invalidResult.data.content).toContain("TOOL_ARGS_INVALID");
+      expect(invalidResult.data.content).toContain("filename");
+      expect(invalidResult.data.content).toContain("new_content");
+    }
+  });
+
+  it("agent loop case 5: mutating tool 单轮 valid args → emit ToolCallCard + done_tools PENDING（不进 iter 1）", async () => {
+    // 单轮场景：LLM 一次性调 modify_character_file 带全 args，不需要 read-only 探索。
+    // dispatch 直接 emit + break，不 fetch、不进下一 iter。
+    const adapter = new MockAdapter();
+    const provider = makeMultiIterProvider([
+      [
+        {
+          delta: "",
+          tool_call_deltas: [{
+            index: 0, id: "tc_modify", type: "function",
+            function: {
+              name: "modify_character_file",
+              arguments: '{"filename":"Alice.md","new_content":"# Alice\\n银发","change_summary":"改发色"}',
+            },
+          }],
+          is_final: false, input_tokens: 100, output_tokens: null, finish_reason: null,
+        },
+        { delta: "", is_final: true, input_tokens: null, output_tokens: 20, finish_reason: "tool_calls" },
+      ],
+    ]);
+
+    const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "Alice 发色改银色")));
+
+    expect(events.filter((e) => e.type === "tool_call")).toHaveLength(1);
+    expect(events.filter((e) => e.type === "tool_result")).toHaveLength(0); // 单轮直 break，不注 result
+    expect(events.filter((e) => e.type === "done_tools")).toHaveLength(1);
+    expect(events.find((e) => e.type === "error")).toBeUndefined();
+  });
+
   it("forceToolOnly：finish='tool_calls' + fullText 非空 → tool only + console.warn 丢 text（v4 盲审 P0-1）", async () => {
+    // 用 chat_reply 触发 terminal break；测试焦点是 forceToolOnly 模式下 fullText 被
+    // 丢弃 + console.warn 触发，与具体 tool 名无关。
     const adapter = new MockAdapter();
     const provider = makeStreamProvider([
       { delta: "我先想想", is_final: false, input_tokens: 0, output_tokens: null, finish_reason: null },
       {
         delta: "",
-        tool_call_deltas: [{ index: 0, id: "y", type: "function", function: { name: "show_chapter", arguments: '{"chapter_num":2}' } }],
+        tool_call_deltas: [{ index: 0, id: "y", type: "function", function: { name: SIMPLE_TOOL_CHAT_REPLY, arguments: '{"content":"hi"}' } }],
         is_final: false, input_tokens: null, output_tokens: null, finish_reason: null,
       },
       { delta: "", is_final: true, input_tokens: null, output_tokens: 5, finish_reason: "tool_calls" },

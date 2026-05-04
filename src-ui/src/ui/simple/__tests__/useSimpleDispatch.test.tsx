@@ -56,6 +56,102 @@ describe("useSimpleDispatch", () => {
     mocked.mockReset();
   });
 
+  it("agent loop tool_result event → onToolResult callback 调用，errorMessage 透传（agent MVP T5）", async () => {
+    mocked.mockImplementation(makeStream([
+      {
+        type: "tool_call",
+        data: {
+          id: "tc_show",
+          type: "function",
+          function: { name: "show_chapter", arguments: '{"chapter_num":1}' },
+        },
+      },
+      {
+        type: "tool_result",
+        data: {
+          tool_call_id: "tc_show",
+          tool_name: "show_chapter",
+          content: "第一章正文...",
+        },
+      },
+      {
+        type: "tool_result",
+        data: {
+          tool_call_id: "tc_setting",
+          tool_name: "show_setting",
+          content: "FILE_NOT_FOUND",
+          error_message: "characters/Alice.md 不存在",
+        },
+      },
+      { type: "done_tools", data: { tool_calls: [] } },
+    ]) as unknown as typeof engineClient.dispatchSimpleChat);
+
+    const { result } = renderHook(() => useSimpleDispatch("au_t"));
+    const toolResults: Array<{ toolCallId: string; toolName: string; content: string; errorMessage?: string }> = [];
+
+    await act(async () => {
+      await result.current.startDispatch(
+        { au_path: "au_t", chapter_num: 1, user_input: "看第 1 章 + Alice 设定" },
+        {
+          onToken: () => {},
+          onToolCall: () => {},
+          onToolResult: (data) => toolResults.push(data),
+          onDoneText: () => {},
+          onDoneTools: () => {},
+          onError: () => {},
+        },
+      );
+    });
+
+    expect(toolResults).toHaveLength(2);
+    expect(toolResults[0]).toEqual({
+      toolCallId: "tc_show",
+      toolName: "show_chapter",
+      content: "第一章正文...",
+    });
+    // errorMessage 仅在 engine emit 时存在；缺省时不写字段（向后兼容旧 caller）
+    expect("errorMessage" in toolResults[0]).toBe(false);
+    expect(toolResults[1]).toEqual({
+      toolCallId: "tc_setting",
+      toolName: "show_setting",
+      content: "FILE_NOT_FOUND",
+      errorMessage: "characters/Alice.md 不存在",
+    });
+  });
+
+  it("旧 caller 不传 onToolResult 时遇 tool_result event 不崩（向后兼容）", async () => {
+    mocked.mockImplementation(makeStream([
+      {
+        type: "tool_result",
+        data: {
+          tool_call_id: "tc_x",
+          tool_name: "show_chapter",
+          content: "...",
+        },
+      },
+      { type: "done_tools", data: { tool_calls: [] } },
+    ]) as unknown as typeof engineClient.dispatchSimpleChat);
+
+    const { result } = renderHook(() => useSimpleDispatch("au_t"));
+    let errored = false;
+
+    await act(async () => {
+      await result.current.startDispatch(
+        { au_path: "au_t", chapter_num: 1, user_input: "x" },
+        {
+          onToken: () => {},
+          onToolCall: () => {},
+          // 不传 onToolResult
+          onDoneText: () => {},
+          onDoneTools: () => {},
+          onError: () => { errored = true; },
+        },
+      );
+    });
+
+    expect(errored).toBe(false);
+  });
+
   it("text 路径：onToken 多次 + onDoneText 一次", async () => {
     mocked.mockImplementation(makeStream([
       { type: "token", data: "Hello" },

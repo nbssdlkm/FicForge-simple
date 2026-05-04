@@ -2,18 +2,20 @@
 // Licensed under the GNU Affero General Public License v3.0.
 
 /**
- * FicForge Lite — simple_chat_dispatch
+ * FicForge Lite — simple_chat_dispatch（agent MVP Phase 1, T4）
  *
- * 简版统一对话调度：一次 LLM streaming + tools 调用同时支持
- *  (a) 写章节（content stream → 落 draft 文件）
- *  (b) tool calls（show_chapter / show_setting / modify_*_file 等）
+ * 简版 multi-turn agent loop。一次 dispatch 可能多轮 LLM call：
+ *  - read-only tool（show_chapter / show_setting）engine 自动 fetch + 注 history → 下一轮
+ *  - mutating tool（modify_*_file / create_*_file / add_pinned_context / update_writing_style）
+ *    走 human-in-the-loop：emit tool_call → break → 用户 confirm 后由 SimpleChatPanel 启
+ *    新 dispatch round 喂回 result（Phase 2）
+ *  - chat_reply tool / chapter text streaming / max_iter 触达 / LLM 协议异常 → terminal
  *
- * 调用方据 finish_reason 分流：
- *  - 'stop'        → write 路径（emit token chunks + done_text + 写 draft）
- *  - 'tool_calls'  → tool 路径（emit done_tools 携带完整 ToolCall[]，UI 端执行）
+ * Single-iter 行为不变（旧 caller / 测试不受影响）：iter 0 命中 terminal 直接 return；
+ * read-only fetch 引发 continue 才进 iter 1+。
  *
- * 此 service 不执行 tool 副作用（show_* 是 UI 状态变化；modify_* 沿用现有
- * settings_chat 执行栈），只产出意图。
+ * 此 service 不执行 mutating tool 副作用（沿用 settings_chat / useSimpleToolExecutor
+ * 栈），只产出意图 + 自动执行 read-only fetch。
  */
 
 import type { Project } from "../domain/project.js";
@@ -32,6 +34,7 @@ import { createGeneratedWith } from "../domain/generated_with.js";
 import type { GeneratedWith } from "../domain/generated_with.js";
 import { now_utc, joinPath } from "../repositories/implementations/file_utils.js";
 import { get_tools_for_mode } from "../domain/settings_tools.js";
+import { SIMPLE_AGENT_MAX_ITER } from "../config/simple_features.js";
 
 // ---------------------------------------------------------------------------
 // 常量 — UI 端 switch case 引用，避免字符串散落
@@ -39,6 +42,44 @@ import { get_tools_for_mode } from "../domain/settings_tools.js";
 
 export const SIMPLE_TOOL_SHOW_CHAPTER = "show_chapter";
 export const SIMPLE_TOOL_SHOW_SETTING = "show_setting";
+export const SIMPLE_TOOL_CHAT_REPLY = "chat_reply";
+
+/**
+ * 修改类工具集合（agent loop 走 human-in-the-loop：emit ToolCallCard → break → 用户
+ * confirm 后另起 dispatch round）。跟 settings_tools.ts SIMPLE_DISABLED_TOOLS 配合：
+ * 这里列的是"在简版有效的修改类"，对应 _SIMPLE_AU_MODIFY_TOOLS 过滤后的剩余 6 个 +
+ * fandom 模式下的 core_* 2 个（简版 fork 沿用 fandom layer）。
+ *
+ * 对齐 settings_tools.ts: _AU_TOOLS (9) - SIMPLE_DISABLED_TOOLS (3 = add_fact /
+ * modify_fact / update_core_includes) = _SIMPLE_AU_MODIFY_TOOLS (6) + _FANDOM_TOOLS
+ * 中 create_/modify_core_character_file (2) = 8 个，跟下面集合大小一致（v4-pro C3
+ * review P2-11 对齐确认）。修改任一侧时同步另一侧 + 跑 agent loop 测试验证。
+ *
+ * 单一真相源：UI 端 isMutatingSimpleTool / settings 校验逻辑统一从此 import。
+ */
+export const SIMPLE_MUTATING_TOOLS: ReadonlySet<string> = new Set([
+  "create_character_file",
+  "modify_character_file",
+  "create_worldbuilding_file",
+  "modify_worldbuilding_file",
+  "add_pinned_context",
+  "update_writing_style",
+  "create_core_character_file",
+  "modify_core_character_file",
+]);
+
+const SIMPLE_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  SIMPLE_TOOL_SHOW_CHAPTER,
+  SIMPLE_TOOL_SHOW_SETTING,
+]);
+
+function isMutatingTool(name: string): boolean {
+  return SIMPLE_MUTATING_TOOLS.has(name);
+}
+
+function isReadOnlyTool(name: string): boolean {
+  return SIMPLE_READ_ONLY_TOOLS.has(name);
+}
 
 // ---------------------------------------------------------------------------
 // 事件 + 参数 schema
@@ -47,6 +88,12 @@ export const SIMPLE_TOOL_SHOW_SETTING = "show_setting";
 export type SimpleChatEvent =
   | { type: "token"; data: string }
   | { type: "tool_call"; data: ToolCall }                         // 累积完成的单个 tool call
+  /**
+   * agent loop 自动 fetch read-only tool 的结果。UI 持久化为 SimpleToolResultMessage
+   * 落 chat.yaml；同时由 dispatch 直接注入 internalHistory 喂下一轮，UI 不需回传。
+   * tool_call_id 必须跟同 iter 的 tool_call 事件 data.id 对得上（OpenAI 协议要求）。
+   */
+  | { type: "tool_result"; data: { tool_call_id: string; tool_name: string; content: string; error_message?: string } }
   | { type: "done_text"; data: { full_text: string; draft_label: string; chapter_num: number; generated_with: GeneratedWith } }
   | { type: "done_tools"; data: { tool_calls: ToolCall[] } }
   | { type: "error"; data: { error_code: string; message: string; actions: string[]; partial_draft_label: string | null } };
@@ -122,6 +169,145 @@ function nextDraftLabel(existingLabels: string[]): string {
   throw new Error("草稿标签已用尽（A-Z）");
 }
 
+/**
+ * 解析 LLM 累积出来的 stringified args（OpenAI 协议要求 args 是 JSON 字符串）。
+ * 失败 → 空对象（让 validateToolArgs 走 missing fields 路径让 LLM 重试）。
+ */
+function parseToolArgs(rawArgs: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(rawArgs || "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* fall through */
+  }
+  return {};
+}
+
+/**
+ * 校验 mutating tool args 是否含全部必填字段。args 不全时 dispatch 会注 error
+ * tool_result 让 LLM 重试，不让用户面对"按确认就报错"的死锁（commit 6beb720 真机
+ * 复现的 deepseek-v4-pro tool-calling args=`{}` bug）。
+ *
+ * tools 数组从 get_tools_for_mode("simple") 拿，schema.required 是 source of truth。
+ * 若工具名在 schema 找不到（理论上不会，LLM 不应调没声明的 tool）→ valid=true 跳过。
+ */
+function validateToolArgs(
+  toolName: string,
+  args: Record<string, unknown>,
+  toolDefs: ToolDefinition[],
+): { valid: boolean; missingFields: string[] } {
+  const def = toolDefs.find((t) => t.function.name === toolName);
+  if (!def) return { valid: true, missingFields: [] };
+  const params = def.function.parameters as { required?: string[] } | undefined;
+  const required = Array.isArray(params?.required) ? params.required : [];
+  const missing = required.filter((field) => {
+    const v = args[field];
+    if (v === undefined || v === null) return true;
+    if (typeof v === "string" && v.trim() === "") return true;
+    if (Array.isArray(v) && v.length === 0) return true;
+    return false;
+  });
+  return { valid: missing.length === 0, missingFields: missing };
+}
+
+/**
+ * agent loop read-only tool 自动 fetch 实现。返回 OpenAI tool result content：
+ * - 成功：文件原文
+ * - 文件不存在：machine-readable code（FILE_NOT_FOUND / CHAPTER_NOT_FOUND），
+ *   errorMessage 自然语言放 UI 持久化（不入 OpenAI history 防 LLM 把自然语言当事实）
+ * - args 非法：machine-readable INVALID_ARGS code
+ *
+ * 关键：return content 是 LLM 看到的（机器码 + 必要 hint），errorMessage 是 UI 看到的。
+ */
+async function executeReadTool(
+  toolName: string,
+  args: Record<string, unknown>,
+  ctx: { au_id: string; chapter_repo: ChapterRepository; adapter: PlatformAdapter },
+): Promise<{ content: string; errorMessage?: string }> {
+  if (toolName === SIMPLE_TOOL_SHOW_CHAPTER) {
+    const num = Number(args.chapter_num);
+    if (!Number.isInteger(num) || num <= 0) {
+      return {
+        content: "INVALID_ARGS: chapter_num must be a positive integer.",
+        errorMessage: `show_chapter 收到非法 chapter_num：${String(args.chapter_num)}`,
+      };
+    }
+    try {
+      const exists = await ctx.chapter_repo.exists(ctx.au_id, num);
+      if (!exists) {
+        return {
+          content: `CHAPTER_NOT_FOUND: chapter ${num} does not exist yet.`,
+          errorMessage: `第 ${num} 章不存在`,
+        };
+      }
+      const text = await ctx.chapter_repo.get_content_only(ctx.au_id, num);
+      return { content: text };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return {
+        content: `READ_FAILED: ${msg}`,
+        errorMessage: `读第 ${num} 章失败：${msg}`,
+      };
+    }
+  }
+
+  if (toolName === SIMPLE_TOOL_SHOW_SETTING) {
+    const filePath = typeof args.file_path === "string" ? args.file_path.trim() : "";
+    if (!filePath) {
+      return {
+        content: "INVALID_ARGS: file_path is required (e.g., 'characters/Alice.md').",
+        errorMessage: "show_setting 收到空 file_path",
+      };
+    }
+    // 防越界访问 AU 之外的文件：file_path 必须以 characters/ worldbuilding/
+    // core_characters/ core_worldbuilding/ 开头，否则拒
+    // 大小写不敏感比较 —— Windows / macOS fs case-insensitive，LLM 可能产 "Characters/Alice.md"
+    // 这种轻微大小写漂移；正常用 lower 形式做白名单 check（v4-pro C3 review P0-3）。
+    // 实际访问时保留原 case 让 fs 自己处理（Windows/Mac 大小写不敏感会命中，Linux 大小写敏感
+    // 会按 LLM 给的 case 找）。
+    const allowedPrefixes = ["characters/", "worldbuilding/", "core_characters/", "core_worldbuilding/"];
+    const lowerPath = filePath.toLowerCase();
+    if (!allowedPrefixes.some((p) => lowerPath.startsWith(p))) {
+      return {
+        content: `INVALID_ARGS: file_path must start with one of [${allowedPrefixes.join(", ")}]`,
+        errorMessage: `show_setting 路径越界：${filePath}`,
+      };
+    }
+    if (filePath.includes("..")) {
+      return {
+        content: "INVALID_ARGS: file_path must not contain '..'",
+        errorMessage: `show_setting 路径含 '..'：${filePath}`,
+      };
+    }
+    try {
+      const fullPath = joinPath(ctx.au_id, filePath);
+      const exists = await ctx.adapter.exists(fullPath);
+      if (!exists) {
+        return {
+          content: "FILE_NOT_FOUND",
+          errorMessage: `${filePath} 不存在`,
+        };
+      }
+      const text = await ctx.adapter.readFile(fullPath);
+      return { content: text };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return {
+        content: `READ_FAILED: ${msg}`,
+        errorMessage: `读 ${filePath} 失败：${msg}`,
+      };
+    }
+  }
+
+  // 不支持的工具 — 理论上 LLM 不应到这里（dispatch 路由前已分流），但兜底
+  return {
+    content: `UNSUPPORTED_READ_TOOL: ${toolName}`,
+    errorMessage: `executeReadTool 不识别工具：${toolName}`,
+  };
+}
+
 async function loadMdDir(adapter: PlatformAdapter, dirPath: string): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
   let exists = false;
@@ -167,9 +353,8 @@ export async function* dispatch_simple_chat(
   } = params;
 
   let label = "";
-  let fullText = "";
+  let fullText = "";          // 仅 latest iter 的累积，partial rescue 用
   const startTime = performance.now();
-  const toolBuffers = new Map<number, ToolBuffer>();
 
   try {
     const llmConfig = resolve_llm_config(session_llm, project, settings);
@@ -182,6 +367,8 @@ export async function* dispatch_simple_chat(
       loadMdDir(adapter, joinPath(au_id, "worldbuilding")),
     ]);
 
+    // 一次性 assemble：systemMessage（项目参考资料） / userMessage（user_input）/ max_tokens
+    // 不变；agent loop 各 iter 复用。简版"全塞" + 1M ctx，不需要每 iter 重算 budget。
     const ctx = await assemble_context_simple(
       project, state, user_input,
       chapter_repo, au_id,
@@ -189,159 +376,266 @@ export async function* dispatch_simple_chat(
     );
     const { systemMessage, userMessage, max_tokens } = ctx;
 
-    // 多轮对话拼装：[system + 项目参考资料] → ...history (user/assistant alternating)
-    // → 当前 user_input。简版"全塞"history 不截取不简化（D-0044 follow-up）。
-    // 用具名 systemMessage/userMessage 而非裸 messages[0]/[1] 索引（v4 盲审 P1-3）。
-    const messages: Message[] = [
-      systemMessage,          // system + 项目参考资料
-      ...history,             // chat 历史（已转 OpenAI 格式，UI 端 chatToOpenAIMessages 转换）
-      userMessage,            // 当前 user_input
-    ];
-
     const tools = (_tools_override ?? (get_tools_for_mode("simple") as unknown as ToolDefinition[]));
 
-    // partial rescue 安全网：label 必须在 streaming 前分配，否则 catch 路径
-    // `if (fullText && label)` 永远为 false（label 仍是 ""）→ 已 stream 的部分文本
-    // 静默丢失。tool 路径用不到 label 但提前分配是幂等的（下次 text 路径再 list
-    // 看不到该 label 落盘，仍会算回同一个 letter）。v4 盲审 2026-05-04 P0-2。
+    // partial rescue 安全网：label 必须在 streaming 前分配（v4 盲审 2026-05-04 P0-2），
+    // 否则 catch 路径 `if (fullText && label)` 永远为 false → 已 stream 的部分文本
+    // 静默丢失。agent loop 中每个 iter 走 text 路径都会用同一 label（draft 写在
+    // 最后一次写入；中间 iter 不写 draft，所以 list-once 没问题）。
     const existingDrafts = await draft_repo.list_by_chapter(au_id, chapter_num);
     label = nextDraftLabel(existingDrafts.map((d) => d.variant));
 
-    let inputTokens = 0;
-    let outputTokens: number | null = null;
-    let finishReason: string | null = null;
+    // agent loop internal history：从外部 history 拷贝起步，把 user_input 进 history
+    // 一次（之后 iter 都从 internalHistory 拼 messages）。read-only tool 自动 fetch
+    // 后会 push assistant.tool_calls + tool result 进来。
+    const internalHistory: Message[] = [...history, userMessage];
 
-    for await (const chunk of provider.generateStream({
-      messages,
-      max_tokens,
-      temperature: llmParams.temperature,
-      top_p: llmParams.top_p,
-      tools,
-      tool_choice: "auto",
-      signal,
-    })) {
-      if (chunk.delta) {
-        fullText += chunk.delta;
-        yield { type: "token", data: chunk.delta };
+    for (let iter = 0; iter < SIMPLE_AGENT_MAX_ITER; iter++) {
+      // iter 间显式 abort 检查：generateStream 内部 throw AbortError 会被 outer catch
+      // 重 throw，但 iter N 完成 → iter N+1 开始之间也要能短路（read-only fetch 后
+      // 用户突然 cancel）。
+      if (signal?.aborted) {
+        throw new DOMException("aborted", "AbortError");
       }
-      if (chunk.tool_call_deltas) {
-        for (const d of chunk.tool_call_deltas) applyToolDelta(toolBuffers, d);
-      }
-      if (chunk.input_tokens !== null) inputTokens = chunk.input_tokens;
-      if (chunk.output_tokens !== null) outputTokens = chunk.output_tokens;
-      if (chunk.finish_reason !== null) finishReason = chunk.finish_reason;
-    }
 
-    const hasFullText = fullText.length > 0;
-    const hasTools = toolBuffers.size > 0;
-    const forceToolOnly = finishReason === "tool_calls";
+      // 每 iter 重置流式累积器（fullText 在 partial rescue 用，先 reset）
+      fullText = "";
+      const toolBuffers = new Map<number, ToolBuffer>();
+      let inputTokens = 0;
+      let outputTokens: number | null = null;
+      let finishReason: string | null = null;
 
-    // === 协议异常防御（v4 二次盲审 2026-05-04）===
-    // 两种 LLM 协议异常 yield error，避免 UI 静默落空 draft / emit 空 tools：
-    //  - DECLARED_TOOLS_BUT_EMPTY：finish='tool_calls' 但没任何 tool buffer
-    //  - EMPTY_RESPONSE：fullText 和 tool 都空（任意 finish_reason）
-    if (forceToolOnly && !hasTools) {
-      yield {
-        type: "error",
-        data: {
-          error_code: "DECLARED_TOOLS_BUT_EMPTY",
-          message: language === "en"
-            ? "Model declared tool_calls but produced no tool call. Please retry."
-            : "模型声明要调用工具但没产出有效 tool call，请重试。",
-          actions: [],
-          partial_draft_label: null,
-        },
-      };
-      return;
-    }
-    if (!hasFullText && !hasTools) {
-      yield {
-        type: "error",
-        data: {
-          error_code: "EMPTY_RESPONSE",
-          message: language === "en"
-            ? "Model returned empty response. Please retry."
-            : "模型返回空响应，请重试。",
-          actions: [],
-          partial_draft_label: null,
-        },
-      };
-      return;
-    }
+      const messages: Message[] = [systemMessage, ...internalHistory];
 
-    const elapsedMs = Math.trunc(performance.now() - startTime);
-    const ts = now_utc();
-
-    // === 分流（v4 盲审 2026-05-04 P0-1）===
-    // 协议异常已在前防御拦下（DECLARED_TOOLS_BUT_EMPTY / EMPTY_RESPONSE），到这里
-    // 至少有一边非空。finish_reason 为 source of truth：
-    //  A. finish='tool_calls'（含 hasTools=true 已保证）→ tool only（fullText 是思考碎片，丢弃 + warn）
-    //  B. finish≠'tool_calls' + 同时有 fullText 和 tools → 双 emit（draft + tool calls 都展示）
-    //  C. finish≠'tool_calls' + 仅 fullText → 纯 text 路径
-    //  D. finish≠'tool_calls' + 仅 hasTools（finish 不规范如 'length' 但 toolBuffers 非空）→ 兜底 tool 路径
-    let emitText: boolean;
-    let emitTools: boolean;
-    if (forceToolOnly) {
-      emitText = false;
-      emitTools = true;
-      if (hasFullText) {
-        console.warn(
-          `[dispatch_simple_chat] finishReason='tool_calls' 但同时收到 fullText (${fullText.length} 字符)，按 LLM 决策走 tool 路径，text 内容丢弃`,
-        );
-      }
-    } else if (hasFullText && hasTools) {
-      // 双 emit
-      emitText = true;
-      emitTools = true;
-    } else if (hasTools) {
-      // 兜底 tool only
-      emitText = false;
-      emitTools = true;
-    } else {
-      // 仅 fullText（全空已被防御提前 return）
-      emitText = true;
-      emitTools = false;
-    }
-
-    // text 路径：写 draft + emit done_text（label / existingDrafts 已在 streaming 前分配）
-    if (emitText) {
-      const gw = createGeneratedWith({
-        mode: llmConfig.mode,
-        model: modelName,
+      for await (const chunk of provider.generateStream({
+        messages,
+        max_tokens,
         temperature: llmParams.temperature,
         top_p: llmParams.top_p,
-        input_tokens: inputTokens,
-        output_tokens: outputTokens ?? 0,
-        char_count: fullText.length,
-        duration_ms: elapsedMs,
-        generated_at: ts,
-      });
+        tools,
+        tool_choice: "auto",
+        signal,
+      })) {
+        if (chunk.delta) {
+          fullText += chunk.delta;
+          yield { type: "token", data: chunk.delta };
+        }
+        if (chunk.tool_call_deltas) {
+          for (const d of chunk.tool_call_deltas) applyToolDelta(toolBuffers, d);
+        }
+        if (chunk.input_tokens !== null) inputTokens = chunk.input_tokens;
+        if (chunk.output_tokens !== null) outputTokens = chunk.output_tokens;
+        if (chunk.finish_reason !== null) finishReason = chunk.finish_reason;
+      }
 
-      const draft = createDraft({
-        au_id, chapter_num, variant: label,
-        content: fullText, generated_with: gw,
-      });
-      await withAuLock(au_id, async () => {
-        await draft_repo.save(draft);
-      });
+      const hasFullText = fullText.length > 0;
+      const hasTools = toolBuffers.size > 0;
+      const forceToolOnly = finishReason === "tool_calls";
 
-      yield {
-        type: "done_text",
-        data: {
-          full_text: fullText,
-          draft_label: label,
-          chapter_num,
-          generated_with: gw,
-        },
-      };
+      // === 协议异常防御（v4 二次盲审 2026-05-04）—— terminal ===
+      if (forceToolOnly && !hasTools) {
+        yield {
+          type: "error",
+          data: {
+            error_code: "DECLARED_TOOLS_BUT_EMPTY",
+            message: language === "en"
+              ? "Model declared tool_calls but produced no tool call. Please retry."
+              : "模型声明要调用工具但没产出有效 tool call，请重试。",
+            actions: [],
+            partial_draft_label: null,
+          },
+        };
+        return;
+      }
+      if (!hasFullText && !hasTools) {
+        yield {
+          type: "error",
+          data: {
+            error_code: "EMPTY_RESPONSE",
+            message: language === "en"
+              ? "Model returned empty response. Please retry."
+              : "模型返回空响应，请重试。",
+            actions: [],
+            partial_draft_label: null,
+          },
+        };
+        return;
+      }
+
+      // === 分流 ===
+      // 优先 forceToolOnly 路径：可能 continue（read-only fetch + 注 history）或
+      // terminal（chat_reply / mutating tool valid args / 协议异常）或 retry（args 不全）。
+      if (forceToolOnly) {
+        if (hasFullText) {
+          console.warn(
+            `[dispatch_simple_chat iter=${iter}] finishReason='tool_calls' 但同时收到 fullText (${fullText.length} 字符)，按 LLM 决策走 tool 路径，text 内容丢弃`,
+          );
+        }
+        const calls = finalizeToolCalls(toolBuffers);
+
+        // chat_reply 是 terminal —— UI onToolCall 会把 chat_reply 的 content 转成
+        // assistant 消息。LLM 同 batch 混调 chat_reply + 别的 tool 时仍按 terminal
+        // 处理（emit 全部 tool_call + done_tools + return），让 UI 看到完整决策。
+        const hasChatReply = calls.some((c) => c.function.name === SIMPLE_TOOL_CHAT_REPLY);
+        if (hasChatReply) {
+          for (const c of calls) yield { type: "tool_call", data: c };
+          yield { type: "done_tools", data: { tool_calls: calls } };
+          return;
+        }
+
+        const allReadOnly = calls.every((c) => isReadOnlyTool(c.function.name));
+        if (allReadOnly) {
+          // 自动 fetch + 注 internalHistory + emit tool_result + continue
+          // 注 assistant 消息（含 tool_calls）让 LLM 下一轮看到自己上一步的决定
+          internalHistory.push({
+            role: "assistant",
+            content: fullText, // 通常空
+            tool_calls: calls,
+          });
+          for (const c of calls) {
+            // executeReadTool 内部 await 不可中断（adapter.readFile 没接 signal）；
+            // 在每个 fetch 前 / 后做 abort check，让用户 cancel 在多 read-only 调用
+            // 之间能短路（v4-pro C3 review P0-1）。
+            if (signal?.aborted) {
+              throw new DOMException("aborted", "AbortError");
+            }
+            yield { type: "tool_call", data: c };
+            const args = parseToolArgs(c.function.arguments);
+            const result = await executeReadTool(c.function.name, args, { au_id, chapter_repo, adapter });
+            if (signal?.aborted) {
+              throw new DOMException("aborted", "AbortError");
+            }
+            yield {
+              type: "tool_result",
+              data: {
+                tool_call_id: c.id,
+                tool_name: c.function.name,
+                content: result.content,
+                ...(result.errorMessage !== undefined ? { error_message: result.errorMessage } : {}),
+              },
+            };
+            internalHistory.push({
+              role: "tool",
+              tool_call_id: c.id,
+              content: result.content,
+            });
+          }
+          continue; // 下一轮 iter
+        }
+
+        // 包含 mutating tool（或不识别的 tool）—— validate args，缺字段则 inject
+        // error tool_result 让 LLM retry；args 都齐则 emit ToolCallCard + break PENDING。
+        const validations = calls.map((c) => ({
+          call: c,
+          isMutating: isMutatingTool(c.function.name),
+          parsedArgs: parseToolArgs(c.function.arguments),
+          ...validateToolArgs(c.function.name, parseToolArgs(c.function.arguments), tools),
+        }));
+        const hasInvalidArgs = validations.some((v) => v.isMutating && !v.valid);
+
+        if (hasInvalidArgs) {
+          // 注 assistant.tool_calls + 每个 tool 的 result（错误描述 / batch retry hint）
+          internalHistory.push({
+            role: "assistant",
+            content: fullText,
+            tool_calls: calls,
+          });
+          for (const v of validations) {
+            const c = v.call;
+            // valid 兄弟 tool 收到 BATCH_RETRY 时附原始 args，让 LLM 直接拷贝原 call
+            // 而非依赖记忆重新生成（v4-pro C3 review P1-7：DeepSeek 重试不可靠）。
+            const errContent = !v.valid
+              ? `TOOL_ARGS_INVALID: missing required fields: [${v.missingFields.join(", ")}]. Re-call with all required args filled.`
+              : `TOOL_BATCH_RETRY: a sibling tool call had invalid args; please reissue this call next round if still needed. Original call: ${c.function.name}(${c.function.arguments || "{}"})`;
+            yield {
+              type: "tool_result",
+              data: {
+                tool_call_id: c.id,
+                tool_name: c.function.name,
+                content: errContent,
+                error_message: !v.valid
+                  ? `${c.function.name} 参数不全：缺 [${v.missingFields.join(", ")}]，已让 AI 重试`
+                  : undefined,
+              },
+            };
+            internalHistory.push({
+              role: "tool",
+              tool_call_id: c.id,
+              content: errContent,
+            });
+          }
+          continue; // 下一轮 iter
+        }
+
+        // mutating args 都齐：emit ToolCallCard 路径（PENDING_USER_CONFIRM terminal）
+        // **不**注入 internalHistory；用户 confirm 后 SimpleChatPanel 会另起 dispatch
+        // round 携 modify result 喂回（Phase 2 接通）。
+        for (const c of calls) yield { type: "tool_call", data: c };
+        yield { type: "done_tools", data: { tool_calls: calls } };
+        return;
+      }
+
+      // text 路径（finish≠'tool_calls'）—— terminal
+      // 双 emit (hasFullText && hasTools)：done_text + done_tools 都 emit；与旧行为一致
+      // 兜底 tool only (!hasFullText && hasTools)：finish 不规范但有 tool buffer
+      const elapsedMs = Math.trunc(performance.now() - startTime);
+      const ts = now_utc();
+      const emitText = hasFullText;
+      const emitTools = hasTools;
+
+      if (emitText) {
+        const gw = createGeneratedWith({
+          mode: llmConfig.mode,
+          model: modelName,
+          temperature: llmParams.temperature,
+          top_p: llmParams.top_p,
+          input_tokens: inputTokens,
+          output_tokens: outputTokens ?? 0,
+          char_count: fullText.length,
+          duration_ms: elapsedMs,
+          generated_at: ts,
+        });
+
+        const draft = createDraft({
+          au_id, chapter_num, variant: label,
+          content: fullText, generated_with: gw,
+        });
+        await withAuLock(au_id, async () => {
+          await draft_repo.save(draft);
+        });
+
+        yield {
+          type: "done_text",
+          data: {
+            full_text: fullText,
+            draft_label: label,
+            chapter_num,
+            generated_with: gw,
+          },
+        };
+      }
+
+      if (emitTools) {
+        const calls = finalizeToolCalls(toolBuffers);
+        for (const c of calls) yield { type: "tool_call", data: c };
+        yield { type: "done_tools", data: { tool_calls: calls } };
+      }
+      return; // text 路径必 terminal
     }
 
-    // tool 路径：emit tool_call * N + done_tools
-    if (emitTools) {
-      const calls = finalizeToolCalls(toolBuffers);
-      for (const c of calls) yield { type: "tool_call", data: c };
-      yield { type: "done_tools", data: { tool_calls: calls } };
-    }
+    // iter 跑满未 return —— 死循环 read-only fetch 或 args invalid retry
+    yield {
+      type: "error",
+      data: {
+        error_code: "AGENT_MAX_ITERATIONS",
+        message: language === "en"
+          ? `Agent loop exceeded ${SIMPLE_AGENT_MAX_ITER} iterations without reaching a terminal action. Please simplify the request or split into multiple steps.`
+          : `Agent 超 ${SIMPLE_AGENT_MAX_ITER} 轮未到终态，请简化请求或拆分多步。`,
+        actions: [],
+        partial_draft_label: null,
+      },
+    };
+    return;
   } catch (e) {
     if (e instanceof DOMException ? e.name === "AbortError" : e instanceof Error && e.name === "AbortError") {
       throw e;
