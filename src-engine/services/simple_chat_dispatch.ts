@@ -24,7 +24,7 @@ import type { Settings } from "../domain/settings.js";
 import type { ChapterRepository } from "../repositories/interfaces/chapter.js";
 import type { DraftRepository } from "../repositories/interfaces/draft.js";
 import type { PlatformAdapter } from "../platform/adapter.js";
-import type { LLMProvider, Message, ToolCall, ToolDefinition, ToolCallChunkDelta } from "../llm/provider.js";
+import type { LLMProvider, Message, ToolCall, ToolChoice, ToolDefinition, ToolCallChunkDelta } from "../llm/provider.js";
 import { LLMError } from "../llm/provider.js";
 import { create_provider, resolve_llm_config, resolve_llm_params } from "../llm/config_resolver.js";
 import { assemble_context_simple } from "./context_assembler.js";
@@ -167,6 +167,33 @@ function nextDraftLabel(existingLabels: string[]): string {
     if (!used.has(label)) return label;
   }
   throw new Error("草稿标签已用尽（A-Z）");
+}
+
+/**
+ * 短消息 + 无明确动作关键字 → 强制走 chat_reply tool（OpenAI 协议 tool_choice
+ * 指定 function name），保闲聊不被 LLM 误判成续写章节（真机 2026-05-04 修复
+ * "每次都输出为章节待确认卡片"偏离）。
+ *
+ * 阈值 25 字保守：常见招呼 / 元问题 / 短反问都 < 25 字；超过 25 字时短消息识别
+ * 不可靠，让 LLM 自由决定。任一动作类关键字命中 → 也让 LLM 决定（用户可能在写
+ * 短续写指令如"继续"/"再写"/"看 Alice"）。
+ *
+ * 仅在 iter 0 应用 —— 后续 iter LLM 看 tool 结果决定下一步，强制 chat_reply 会
+ * 干扰多步推理。
+ */
+const CHAT_REPLY_FORCE_MAX_LEN = 25;
+const WRITING_KEYWORDS = /写|续|章|正文|场景|开头|结尾|段|主角|背景|起|开篇/;
+const LOOKING_KEYWORDS = /看|展示|查|瞧|显示|show|view|read|inspect/i;
+const EDITING_KEYWORDS = /改|修|添|新建|创建|加|更新|删|换|build|create|make|add|edit|modify|del|remove/i;
+
+function shouldForceChatReply(userInput: string): boolean {
+  const trimmed = userInput.trim();
+  if (trimmed.length === 0) return false;
+  if (trimmed.length > CHAT_REPLY_FORCE_MAX_LEN) return false;
+  if (WRITING_KEYWORDS.test(trimmed)) return false;
+  if (LOOKING_KEYWORDS.test(trimmed)) return false;
+  if (EDITING_KEYWORDS.test(trimmed)) return false;
+  return true;
 }
 
 /**
@@ -408,13 +435,19 @@ export async function* dispatch_simple_chat(
 
       const messages: Message[] = [systemMessage, ...internalHistory];
 
+      // iter 0 + 短消息无动作关键字 → 强制 chat_reply（防 LLM 偏离写章节路径）。
+      // iter 1+ 一律 auto，让 LLM 看 tool 结果决定下一步（多步推理需要）。
+      const toolChoice: ToolChoice = (iter === 0 && shouldForceChatReply(user_input))
+        ? { type: "function", function: { name: SIMPLE_TOOL_CHAT_REPLY } }
+        : "auto";
+
       for await (const chunk of provider.generateStream({
         messages,
         max_tokens,
         temperature: llmParams.temperature,
         top_p: llmParams.top_p,
         tools,
-        tool_choice: "auto",
+        tool_choice: toolChoice,
         signal,
       })) {
         if (chunk.delta) {

@@ -106,13 +106,24 @@ export class LLMError extends Error {
 // 抽象接口
 // ---------------------------------------------------------------------------
 
+/**
+ * OpenAI tool_choice 字段两种形态：字符串 "auto" / "none" / "required"，
+ * 或显式指定函数 `{type:"function", function:{name:"X"}}`。
+ * 简版 agent loop 用后者强制 chat_reply 路径短消息硬路由（2026-05-04 真机偏离修复）。
+ */
+export type ToolChoice =
+  | "auto"
+  | "none"
+  | "required"
+  | { type: "function"; function: { name: string } };
+
 export interface GenerateParams {
   messages: Message[];
   max_tokens: number;
   temperature: number;
   top_p: number;
   tools?: ToolDefinition[];
-  tool_choice?: string;
+  tool_choice?: ToolChoice;
   /** 外部取消信号（与内部超时合并） */
   signal?: AbortSignal;
 }

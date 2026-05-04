@@ -16,7 +16,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BarChart3, Settings } from "lucide-react";
+import { BarChart3, Eraser, Settings } from "lucide-react";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import { useFeedback } from "../../hooks/useFeedback";
 import { useKV } from "../../hooks/useKV";
@@ -519,8 +519,28 @@ export function SimpleChatPanel({
         {tokenBadge}
         <button
           type="button"
+          onClick={() => {
+            if (chat.messages.length === 0) return;
+            const confirmText = t("simple.clearChat.confirm", {
+              defaultValue: "清空当前 AU 的所有对话历史？此操作不可撤销。",
+            });
+            // 简版仅 Capacitor / Web，window.confirm 在两端可用且原生 modal UX 一致
+            if (typeof window !== "undefined" && window.confirm(confirmText)) {
+              chat.clearMessages();
+              showSuccess(t("simple.clearChat.done", { defaultValue: "对话已清空" }));
+            }
+          }}
+          disabled={chat.messages.length === 0 || dispatch.isStreaming}
+          className="ml-auto inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted transition-colors hover:bg-rule-soft hover:text-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gold-bright disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-ink-muted"
+          aria-label={t("simple.clearChat.label", { defaultValue: "清空对话" })}
+          title={t("simple.clearChat.label", { defaultValue: "清空对话" })}
+        >
+          <Eraser size={14} />
+        </button>
+        <button
+          type="button"
           onClick={() => setDrawerOpen(true)}
-          className="ml-auto inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted transition-colors hover:bg-rule-soft hover:text-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gold-bright"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted transition-colors hover:bg-rule-soft hover:text-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gold-bright"
           aria-label={t("simple.settings.openLabel", { defaultValue: "打开续写设置" })}
         >
           <Settings size={14} />
