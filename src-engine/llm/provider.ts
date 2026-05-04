@@ -12,6 +12,16 @@ export interface Message {
   content: string;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
+  /**
+   * Thinking 模型（DeepSeek-V3 reasoner / R1 / OpenAI o1 等）多轮对话时必须回传上一轮
+   * 产生的思考链。DeepSeek API 报 "The reasoning_content in the thinking mode must
+   * be passed back to the API." 即此字段缺失。
+   *
+   * - 流式生成时由 provider 从 chunk.reasoning_delta 累积，写在最终 assistant message
+   * - 非 thinking 模型不会产生此字段；序列化进 OpenAI 兼容请求体不影响（多余字段被忽略）
+   * - simple agent loop dispatch 注入 internalHistory 的 assistant message 必须带上
+   */
+  reasoning_content?: string;
 }
 
 export interface ToolDefinition {
@@ -63,6 +73,13 @@ export interface LLMChunk {
   delta: string;
   /** 当本片段含 tool_call 信息时不为空（content + tool_calls 同 chunk 互斥时各有所长）。 */
   tool_call_deltas?: ToolCallChunkDelta[];
+  /**
+   * Thinking 模型（DeepSeek reasoner / o1 等）流式 chunk 中 `delta.reasoning_content`
+   * 字段的内容。dispatch 累积成完整 reasoning_content 字符串后写进下一轮 assistant
+   * message，否则 deepseek API 多轮会报 400 "reasoning_content must be passed back".
+   * 非 thinking 模型此字段恒为 undefined。
+   */
+  reasoning_delta?: string;
   is_final: boolean;
   input_tokens: number | null;
   output_tokens: number | null;

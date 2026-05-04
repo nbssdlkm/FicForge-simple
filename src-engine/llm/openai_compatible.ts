@@ -203,11 +203,16 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
           const choices = (chunkData.choices ?? []) as Record<string, unknown>[];
           let deltaText = "";
+          let reasoningDelta = "";
           let finish: string | null = null;
           let toolCallDeltas: import("./provider.js").ToolCallChunkDelta[] | undefined;
           if (choices.length > 0) {
             const delta = (choices[0].delta ?? {}) as Record<string, unknown>;
             deltaText = (delta.content as string) ?? "";
+            // DeepSeek reasoner / R1 等 thinking 模型在 thinking 阶段把内容放
+            // delta.reasoning_content（不是 delta.content），dispatch 必须累积起来
+            // 在多轮调用时回传，否则 API 报 400（真机 2026-05-04 复现）。
+            reasoningDelta = (delta.reasoning_content as string) ?? "";
             finish = (choices[0].finish_reason as string) ?? null;
             const rawTcs = delta.tool_calls as
               | { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }[]
@@ -231,6 +236,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
           yield {
             delta: deltaText,
             ...(toolCallDeltas ? { tool_call_deltas: toolCallDeltas } : {}),
+            ...(reasoningDelta ? { reasoning_delta: reasoningDelta } : {}),
             is_final: finish !== null,
             input_tokens: usage?.prompt_tokens ?? null,
             output_tokens: usage?.completion_tokens ?? null,
@@ -269,6 +275,10 @@ export class OpenAICompatibleProvider implements LLMProvider {
       messages: params.messages.map((m) => ({
         ...m,
         content: typeof m.content === "string" ? sanitizeForJson(m.content) : m.content,
+        // reasoning_content 跟 content 同样可能含 lone surrogates，需 sanitize 后再发回
+        ...(typeof m.reasoning_content === "string"
+          ? { reasoning_content: sanitizeForJson(m.reasoning_content) }
+          : {}),
       })),
       max_tokens: params.max_tokens,
       temperature: params.temperature,

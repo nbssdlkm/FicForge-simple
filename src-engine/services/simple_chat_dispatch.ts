@@ -400,6 +400,7 @@ export async function* dispatch_simple_chat(
 
       // 每 iter 重置流式累积器（fullText 在 partial rescue 用，先 reset）
       fullText = "";
+      let reasoningContent = ""; // thinking 模型 chain-of-thought，多轮回传必须
       const toolBuffers = new Map<number, ToolBuffer>();
       let inputTokens = 0;
       let outputTokens: number | null = null;
@@ -419,6 +420,9 @@ export async function* dispatch_simple_chat(
         if (chunk.delta) {
           fullText += chunk.delta;
           yield { type: "token", data: chunk.delta };
+        }
+        if (chunk.reasoning_delta) {
+          reasoningContent += chunk.reasoning_delta;
         }
         if (chunk.tool_call_deltas) {
           for (const d of chunk.tool_call_deltas) applyToolDelta(toolBuffers, d);
@@ -491,6 +495,8 @@ export async function* dispatch_simple_chat(
             role: "assistant",
             content: fullText, // 通常空
             tool_calls: calls,
+            // thinking 模型多轮要求回传 reasoning_content（DeepSeek API 400 修复）
+            ...(reasoningContent ? { reasoning_content: reasoningContent } : {}),
           });
           for (const c of calls) {
             // executeReadTool 内部 await 不可中断（adapter.readFile 没接 signal）；
@@ -539,6 +545,7 @@ export async function* dispatch_simple_chat(
             role: "assistant",
             content: fullText,
             tool_calls: calls,
+            ...(reasoningContent ? { reasoning_content: reasoningContent } : {}),
           });
           for (const v of validations) {
             const c = v.call;

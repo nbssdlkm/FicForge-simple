@@ -765,6 +765,118 @@ describe("dispatch_simple_chat", () => {
     }
   });
 
+  it("agent loop case 9: thinking 模型 reasoning_content 累积并多轮回传（真机 2026-05-04 P0 bug 修复）", async () => {
+    // DeepSeek reasoner 在 thinking 阶段把内容放 chunk.delta.reasoning_content（不是
+    // delta.content）。dispatch 必须累积 reasoning_content 写进下一轮 assistant message
+    // 喂回 API，否则 deepseek 报 HTTP 400 "reasoning_content must be passed back"。
+    // 测：read-only fetch 后 iter 1 的 messages 数组里应包含 iter 0 的 reasoning_content。
+    const adapter = new MockAdapter();
+    await adapter.mkdir("au_test/chapters/main");
+    await adapter.writeFile(
+      "au_test/chapters/main/ch0001.md",
+      "---\nau_id: au_test\nchapter_num: 1\nrevision: 1\nfinalized_at: '2026-05-01T10:00:00Z'\nshow_in_text: true\n---\n第一章...",
+    );
+
+    // 自定义 provider：记录每次 generateStream 收到的 messages 数组
+    const receivedMessages: import("../../llm/provider.js").Message[][] = [];
+    let callIndex = 0;
+    const provider: LLMProvider = {
+      async generate(): Promise<LLMResponse> {
+        return { content: "", model: "m", input_tokens: 0, output_tokens: 0, finish_reason: "stop" };
+      },
+      async *generateStream(params): AsyncIterable<LLMChunk> {
+        receivedMessages.push([...params.messages]);
+        const idx = callIndex++;
+        if (idx === 0) {
+          // iter 0: thinking 模型先发 reasoning_delta（多 chunks），再 tool_call
+          yield { delta: "", reasoning_delta: "用户想看第一章，", is_final: false, input_tokens: 50, output_tokens: null, finish_reason: null };
+          yield { delta: "", reasoning_delta: "我应该调用 show_chapter(1)。", is_final: false, input_tokens: null, output_tokens: null, finish_reason: null };
+          yield {
+            delta: "",
+            tool_call_deltas: [{
+              index: 0, id: "tc_show", type: "function",
+              function: { name: SIMPLE_TOOL_SHOW_CHAPTER, arguments: '{"chapter_num":1}' },
+            }],
+            is_final: false, input_tokens: null, output_tokens: null, finish_reason: null,
+          };
+          yield { delta: "", is_final: true, input_tokens: null, output_tokens: 5, finish_reason: "tool_calls" };
+        } else {
+          // iter 1: chat_reply 终结
+          yield {
+            delta: "",
+            tool_call_deltas: [{
+              index: 0, id: "tc_reply", type: "function",
+              function: { name: SIMPLE_TOOL_CHAT_REPLY, arguments: '{"content":"看完了"}' },
+            }],
+            is_final: false, input_tokens: 200, output_tokens: null, finish_reason: null,
+          };
+          yield { delta: "", is_final: true, input_tokens: null, output_tokens: 10, finish_reason: "tool_calls" };
+        }
+      },
+    };
+
+    await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看第 1 章")));
+
+    // iter 1 的 messages 数组中应该包含 iter 0 累积的 reasoning_content
+    expect(receivedMessages.length).toBeGreaterThanOrEqual(2);
+    const iter1Messages = receivedMessages[1];
+    const assistantWithReasoning = iter1Messages.find((m) => m.role === "assistant" && m.tool_calls);
+    expect(assistantWithReasoning).toBeDefined();
+    expect(assistantWithReasoning?.reasoning_content).toBe("用户想看第一章，我应该调用 show_chapter(1)。");
+  });
+
+  it("agent loop case 10: 非 thinking 模型（无 reasoning_delta）assistant message 不写 reasoning_content（向后兼容）", async () => {
+    // 普通 OpenAI / 老版本 deepseek 不发 reasoning_delta；assistant message 应保持
+    // 没有 reasoning_content 字段（不是空字符串），保 chat history 干净。
+    const adapter = new MockAdapter();
+    await adapter.mkdir("au_test/chapters/main");
+    await adapter.writeFile(
+      "au_test/chapters/main/ch0001.md",
+      "---\nau_id: au_test\nchapter_num: 1\nrevision: 1\nfinalized_at: '2026-05-01T10:00:00Z'\nshow_in_text: true\n---\n第一章...",
+    );
+
+    const receivedMessages: import("../../llm/provider.js").Message[][] = [];
+    let callIndex = 0;
+    const provider: LLMProvider = {
+      async generate(): Promise<LLMResponse> {
+        return { content: "", model: "m", input_tokens: 0, output_tokens: 0, finish_reason: "stop" };
+      },
+      async *generateStream(params): AsyncIterable<LLMChunk> {
+        receivedMessages.push([...params.messages]);
+        const idx = callIndex++;
+        if (idx === 0) {
+          yield {
+            delta: "",
+            tool_call_deltas: [{
+              index: 0, id: "tc_show", type: "function",
+              function: { name: SIMPLE_TOOL_SHOW_CHAPTER, arguments: '{"chapter_num":1}' },
+            }],
+            is_final: false, input_tokens: 50, output_tokens: null, finish_reason: null,
+          };
+          yield { delta: "", is_final: true, input_tokens: null, output_tokens: 5, finish_reason: "tool_calls" };
+        } else {
+          yield {
+            delta: "",
+            tool_call_deltas: [{
+              index: 0, id: "tc_reply", type: "function",
+              function: { name: SIMPLE_TOOL_CHAT_REPLY, arguments: '{"content":"ok"}' },
+            }],
+            is_final: false, input_tokens: 200, output_tokens: null, finish_reason: null,
+          };
+          yield { delta: "", is_final: true, input_tokens: null, output_tokens: 5, finish_reason: "tool_calls" };
+        }
+      },
+    };
+
+    await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看第 1 章")));
+
+    const iter1Messages = receivedMessages[1];
+    const assistantWithToolCalls = iter1Messages.find((m) => m.role === "assistant" && m.tool_calls);
+    expect(assistantWithToolCalls).toBeDefined();
+    // 非 thinking 模型无 reasoning_content 字段（不是空字符串，是字段不存在）
+    expect("reasoning_content" in (assistantWithToolCalls as object)).toBe(false);
+  });
+
   it("agent loop case 5: mutating tool 单轮 valid args → emit ToolCallCard + done_tools PENDING（不进 iter 1）", async () => {
     // 单轮场景：LLM 一次性调 modify_character_file 带全 args，不需要 read-only 探索。
     // dispatch 直接 emit + break，不 fetch、不进下一 iter。
