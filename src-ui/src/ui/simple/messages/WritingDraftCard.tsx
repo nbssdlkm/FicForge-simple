@@ -109,7 +109,10 @@ export function WritingDraftCard({
       </div>
 
       {/* Manuscript body — EB Garamond serif, generous leading */}
-      <div className="whitespace-pre-wrap break-words font-serif text-[14px] leading-[1.75] text-text/90">
+      <div
+        className="whitespace-pre-wrap break-words font-serif text-text/90"
+        style={{ fontSize: "var(--ff-body-fs, 14px)", lineHeight: "var(--ff-body-lh, 1.75)" }}
+      >
         {displayContent}
       </div>
 

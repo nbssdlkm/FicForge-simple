@@ -16,7 +16,10 @@ export function UserMessage({ message }: UserMessageProps) {
         <div className="mb-1 font-mono text-[9px] uppercase tracking-[0.18em] text-accent/80">
           {t("simple.user.eyebrow", { defaultValue: "§ You" })}
         </div>
-        <div className="whitespace-pre-wrap break-words font-serif text-[14px] leading-relaxed text-text">
+        <div
+          className="whitespace-pre-wrap break-words font-serif text-text"
+          style={{ fontSize: "var(--ff-body-fs, 14px)", lineHeight: "var(--ff-body-lh, 1.6)" }}
+        >
           {message.content}
         </div>
       </div>

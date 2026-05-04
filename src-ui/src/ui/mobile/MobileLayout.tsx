@@ -146,7 +146,7 @@ export function MobileLayout({
 
         {activeTab === "writer" ? (
           SIMPLE_FEATURES.simpleAssembler ? (
-            <SimpleReadingView auPath={auPath} />
+            <SimpleReadingView auPath={auPath} viewChapter={selectedChapter} />
           ) : (
             <WriterLayout
               auPath={auPath}

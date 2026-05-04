@@ -34,9 +34,16 @@ import { Spinner } from "../shared/Spinner";
 interface SimpleReadingViewProps {
   auPath: string;
   className?: string;
+  /**
+   * 外部指定的初始/同步选中章节号。mobile 端从章节列表 tab 进入时由 MobileLayout
+   * 透传 selectedChapter；desktop 章节列表在本组件内自管，通常传 undefined。
+   * 不传或 null 时本组件 fallback 到最新章（问题 4 修复：mobile 从章节列表跳第 N
+   * 章不应被 fallback 覆盖）。
+   */
+  viewChapter?: number | null;
 }
 
-export function SimpleReadingView({ auPath, className = "" }: SimpleReadingViewProps) {
+export function SimpleReadingView({ auPath, className = "", viewChapter }: SimpleReadingViewProps) {
   const { t } = useTranslation();
   const { showError, showSuccess } = useFeedback();
   const [chapters, setChapters] = useState<ChapterInfo[]>([]);
@@ -73,14 +80,29 @@ export function SimpleReadingView({ auPath, className = "" }: SimpleReadingViewP
         const sorted = [...rows].sort((a, b) => a.chapter_num - b.chapter_num);
         setChapters(sorted);
         setLoadingList(false);
-        if (sorted.length > 0) setSelectedNum(sorted[sorted.length - 1].chapter_num);
+        if (sorted.length === 0) return;
+        // 外部传入 viewChapter 且存在于章节集合 → 用它；否则 fallback 最新章。
+        // 避免 mobile 从章节列表选第 N 章后被默认跳最新章覆盖（问题 4）。
+        const wantedNum = viewChapter && sorted.some((c) => c.chapter_num === viewChapter)
+          ? viewChapter
+          : sorted[sorted.length - 1].chapter_num;
+        setSelectedNum(wantedNum);
       })
       .catch((err: unknown) => {
         if (!mountedRef.current) return;
         showError(err, t("error_messages.unknown"));
         setLoadingList(false);
       });
-  }, [auPath, showError, t]);
+  }, [auPath, viewChapter, showError, t]);
+
+  // viewChapter 在 mounted 后变化（mobile 从章节列表再选另一章时，组件已挂载、
+  // chapters 已加载，不会重跑列表 useEffect）→ 单独同步 selectedNum。
+  useEffect(() => {
+    if (viewChapter == null) return;
+    if (chapters.length === 0) return;
+    if (!chapters.some((c) => c.chapter_num === viewChapter)) return;
+    setSelectedNum((prev) => (prev === viewChapter ? prev : viewChapter));
+  }, [viewChapter, chapters]);
 
   // 选中章节内容加载
   useEffect(() => {

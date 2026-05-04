@@ -126,7 +126,10 @@ export function SettingPreviewCard({
       )}
       {content !== null && !loading && !error && !missingFandomPath && (
         <>
-          <div className="whitespace-pre-wrap break-words font-serif text-[14px] leading-[1.75] text-text/90">
+          <div
+            className="whitespace-pre-wrap break-words font-serif text-text/90"
+            style={{ fontSize: "var(--ff-body-fs, 14px)", lineHeight: "var(--ff-body-lh, 1.75)" }}
+          >
             {content}
           </div>
           <div className="flex justify-end border-t border-rule pt-2">

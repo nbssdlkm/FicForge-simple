@@ -18,7 +18,10 @@ export function AssistantMessage({ message }: AssistantMessageProps) {
           <Bot size={10} />
           <span>{t("simple.assistant.eyebrow", { defaultValue: "§ AI" })}</span>
         </div>
-        <div className="whitespace-pre-wrap break-words font-serif text-[14px] leading-relaxed text-text">
+        <div
+          className="whitespace-pre-wrap break-words font-serif text-text"
+          style={{ fontSize: "var(--ff-body-fs, 14px)", lineHeight: "var(--ff-body-lh, 1.6)" }}
+        >
           {message.content}
         </div>
       </div>

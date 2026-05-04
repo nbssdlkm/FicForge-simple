@@ -64,6 +64,9 @@ export function SimpleChatPanel({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [projectInfo, setProjectInfo] = useState<WriterProjectContext | null>(null);
   const [settingsInfo, setSettingsInfo] = useState<WriterSessionConfig | null>(null);
+  // Transient "AI 思考中…" 占位 — 不进 chat.messages 避免 persist 到 chat.yaml
+  // 后切 tab / 重启时残留 (用户报告: 切 tab thinking 卡死)。
+  const [thinkingActive, setThinkingActive] = useState(false);
 
   const toolExecutor = useSimpleToolExecutor({ auPath });
 
@@ -81,6 +84,7 @@ export function SimpleChatPanel({
     setDrawerOpen(false);
     setProjectInfo(null);
     setSettingsInfo(null);
+    setThinkingActive(false);
   }, [auPath]);
 
   useEffect(() => {
@@ -112,6 +116,23 @@ export function SimpleChatPanel({
     void refreshChapterContext();
   }, [refreshChapterContext]);
 
+  // chat.yaml load 完成后一次性清理 stale state（上次 session 中断遗留）：
+  //  1. streaming-status draft → discarded（dispatch 没收尾就被切 tab 中断了）
+  //  2. tone="info" system message → 删除（旧版 thinking placeholder 持久化的产物，
+  //     现已改用 transient thinkingActive useState 不再 persist）
+  // 仅在 isLoaded 切 true 那一刻跑（auPath 切换会先切 false 再切 true，自然触发新一轮）。
+  useEffect(() => {
+    if (!chat.isLoaded) return;
+    for (const m of chat.messages) {
+      if (m.kind === "writing-draft" && m.status === "streaming") {
+        chat.setDraftStatus(m.id, "discarded");
+      } else if (m.kind === "system" && m.tone === "info") {
+        chat.removeMessage(m.id);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅 isLoaded 切 true 时跑一次
+  }, [chat.isLoaded]);
+
   // ===========================================================================
   // 单次发送：dispatch 决定走 write 还是 tool
   // 关键设计：deferred draft creation —— 等到首个 token 到来才 append draft message。
@@ -129,15 +150,13 @@ export function SimpleChatPanel({
       // 兜底，避免 draft 永远卡 streaming 污染对话流（v4 盲审 P0-1）。
       let doneTextReceived = false;
 
-      // 立即 append thinking placeholder，首个 token / tool_call 到达时移除
-      const thinkingId = chat.appendSystemMessage(
-        "info",
-        t("simple.thinking.label", { defaultValue: "AI 思考中…" }),
-      );
+      // 立即 show thinking placeholder（transient state，不进 chat.messages）。
+      // 首个 token / tool_call / done / error 到达时清除。
+      setThinkingActive(true);
       let thinkingCleared = false;
       const clearThinking = () => {
         if (thinkingCleared) return;
-        chat.removeMessage(thinkingId);
+        setThinkingActive(false);
         thinkingCleared = true;
       };
 
@@ -456,7 +475,15 @@ export function SimpleChatPanel({
   }, [tokenCount.estimate, t]);
 
   return (
-    <div className={`flex h-full min-h-0 flex-col bg-background ${className}`}>
+    <div
+      className={`flex h-full min-h-0 flex-col bg-background ${className}`}
+      style={{
+        // 注入 drawer 字号 / 行距 → 子组件正文 div 用 var(--ff-body-fs) /
+        // var(--ff-body-lh) 引用（问题 #3a：drawer 调字号同步对话界面正文）
+        "--ff-body-fs": `${fontSize}px`,
+        "--ff-body-lh": String(lineHeight),
+      } as React.CSSProperties}
+    >
       <header className="flex items-center gap-x-3 gap-y-2 flex-wrap border-b border-rule bg-surface px-4 py-3">
         <span className="inline-flex items-baseline gap-1 font-mono text-[9px] uppercase tracking-[0.08em] text-ink-muted">
           <span>{t("simple.header.chaptersLabel", { defaultValue: "Chapters" })}</span>
@@ -487,6 +514,7 @@ export function SimpleChatPanel({
           fandomPath={fandomPath}
           isStreaming={dispatch.isStreaming}
           globalBusy={globalBusy}
+          thinkingActive={thinkingActive}
           onAcceptDraft={(id) => void handleAcceptDraft(id)}
           onRegenerateDraft={handleRegenerateDraft}
           onDiscardDraft={handleDiscardDraft}

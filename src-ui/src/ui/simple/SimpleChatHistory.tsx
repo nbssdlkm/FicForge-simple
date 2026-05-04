@@ -3,7 +3,7 @@
 
 import { useEffect, useRef } from "react";
 import type { LucideIcon } from "lucide-react";
-import { BookOpen, FileText, Pencil, PenSquare } from "lucide-react";
+import { BookOpen, FileText, Info, Pencil, PenSquare } from "lucide-react";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import type { SimpleChatMessage } from "./types";
 import { UserMessage } from "./messages/UserMessage";
@@ -21,6 +21,11 @@ interface SimpleChatHistoryProps {
   isStreaming: boolean;
   /** 全局 busy（streaming + tool 执行中），统一禁用工具卡片按钮。 */
   globalBusy: boolean;
+  /**
+   * Transient "AI 思考中…" 占位是否显示。**不**进 chat.messages（避免 persist
+   * 到 chat.yaml 后切 tab / 重启时残留卡死，问题 #切 tab thinking 卡死）。
+   */
+  thinkingActive: boolean;
   onAcceptDraft: (messageId: string) => void;
   onRegenerateDraft: (messageId: string) => void;
   onDiscardDraft: (messageId: string) => void;
@@ -48,6 +53,7 @@ export function SimpleChatHistory({
   fandomPath,
   isStreaming,
   globalBusy,
+  thinkingActive,
   onAcceptDraft,
   onRegenerateDraft,
   onDiscardDraft,
@@ -60,20 +66,20 @@ export function SimpleChatHistory({
   const lastSignatureRef = useRef("");
 
   // 流式期 / 新消息进入时滚到底；用户手动滚到上方时不强行回拉。
-  // 简版策略：每次 messages 末尾的 id+content 长度变化就 scrollTo bottom。
+  // 简版策略：每次 messages 末尾的 id+content 长度变化（或 thinking 切换）就 scrollTo bottom。
   useEffect(() => {
     const last = messages[messages.length - 1];
     const signature = last
-      ? `${last.id}:${"content" in last ? last.content.length : 0}`
-      : "";
-    if (signature && signature !== lastSignatureRef.current) {
+      ? `${last.id}:${"content" in last ? last.content.length : 0}:${thinkingActive ? "T" : ""}`
+      : `EMPTY:${thinkingActive ? "T" : ""}`;
+    if (signature !== lastSignatureRef.current) {
       lastSignatureRef.current = signature;
       const el = scrollRef.current;
       if (el) {
         el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
       }
     }
-  }, [messages]);
+  }, [messages, thinkingActive]);
 
   const { t } = useTranslation();
 
@@ -179,6 +185,14 @@ export function SimpleChatHistory({
             }
           }
         })}
+        {thinkingActive && (
+          <div className="flex justify-center">
+            <div className="flex items-start gap-2 rounded-sm border border-info/30 bg-info/8 px-3 py-2 font-serif text-xs leading-relaxed text-info">
+              <Info size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span>{t("simple.thinking.label", { defaultValue: "AI 思考中…" })}</span>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
