@@ -206,7 +206,12 @@ function tryRepairForIssue(
 ): { newObj: unknown; trace: RepairTrace } | null {
   if (issue.code !== "invalid_type") return null;
 
-  const fieldValue = getAtPath(obj, issue.path);
+  // Zod 4 ZodIssue.path 类型为 PropertyKey[]（含 symbol）。我们的 obj 是 JSON.parse
+  // 产出的对象，路径只可能是 string / number；filter symbol 安全 narrow，下游路径
+  // helpers 全部使用此 narrow 后的 path 变量。
+  const path = issue.path.filter((p): p is string | number => typeof p !== "symbol");
+
+  const fieldValue = getAtPath(obj, path);
   // zod 4 ZodIssue.invalid_type 仅含 expected（type 名），不含 received。
   // 我们改靠 fieldValue 的实际类型判断 —— 比依赖 issue 字段更可靠。
   // （Awais 帖子原意也是"看 issue list 定位字段路径"，type narrowing 自然落到值本身。）
@@ -220,9 +225,9 @@ function tryRepairForIssue(
         const parsed = JSON.parse(fieldValue);
         if (Array.isArray(parsed)) {
           return {
-            newObj: setAtPath(obj, issue.path, parsed),
+            newObj: setAtPath(obj, path, parsed),
             trace: {
-              field: [...issue.path],
+              field: [...path],
               kind: "parse_json_string_array",
               before: fieldValue,
               after: parsed,
@@ -233,9 +238,9 @@ function tryRepairForIssue(
         /* fall through */
       }
       return {
-        newObj: setAtPath(obj, issue.path, [fieldValue]),
+        newObj: setAtPath(obj, path, [fieldValue]),
         trace: {
-          field: [...issue.path],
+          field: [...path],
           kind: "wrap_bare_to_array",
           before: fieldValue,
           after: [fieldValue],
@@ -251,9 +256,9 @@ function tryRepairForIssue(
       Object.keys(fieldValue as object).length === 0
     ) {
       return {
-        newObj: setAtPath(obj, issue.path, []),
+        newObj: setAtPath(obj, path, []),
         trace: {
-          field: [...issue.path],
+          field: [...path],
           kind: "unwrap_array_placeholder",
           before: fieldValue,
           after: [],
@@ -264,11 +269,11 @@ function tryRepairForIssue(
 
   // 路径 2：可选字段强传 null（任何 expected 类型都可能命中，因为 null 永远 invalid_type）
   if (fieldValue === null) {
-    if (isOptionalAtPath(schema, issue.path)) {
+    if (isOptionalAtPath(schema, path)) {
       return {
-        newObj: deleteAtPath(obj, issue.path),
+        newObj: deleteAtPath(obj, path),
         trace: {
-          field: [...issue.path],
+          field: [...path],
           kind: "drop_null_optional",
           before: null,
           after: undefined,

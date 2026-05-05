@@ -24,7 +24,7 @@ import type { Settings } from "../domain/settings.js";
 import type { ChapterRepository } from "../repositories/interfaces/chapter.js";
 import type { DraftRepository } from "../repositories/interfaces/draft.js";
 import type { PlatformAdapter } from "../platform/adapter.js";
-import type { LLMProvider, Message, ToolCall, ToolChoice, ToolDefinition, ToolCallChunkDelta } from "../llm/provider.js";
+import type { LLMProvider, Message, ToolCall, ToolChoice, ToolDefinition } from "../llm/provider.js";
 import { LLMError } from "../llm/provider.js";
 import { create_provider, resolve_llm_config, resolve_llm_params } from "../llm/config_resolver.js";
 import { assemble_context_simple } from "./context_assembler.js";
@@ -35,6 +35,7 @@ import type { GeneratedWith } from "../domain/generated_with.js";
 import { now_utc, joinPath } from "../repositories/implementations/file_utils.js";
 import { get_tools_for_mode } from "../domain/settings_tools.js";
 import { SIMPLE_AGENT_MAX_ITER } from "../config/simple_features.js";
+import { type ToolBuffer, applyToolDelta, finalizeToolCalls, extractPartialJsonStringField } from "./tool_stream_buffer.js";
 
 // ---------------------------------------------------------------------------
 // 常量 — UI 端 switch case 引用，避免字符串散落
@@ -133,41 +134,6 @@ export interface SimpleChatDispatchParams {
   _tools_override?: ToolDefinition[];
 }
 
-// ---------------------------------------------------------------------------
-// 内部：tool_call 累积器
-// ---------------------------------------------------------------------------
-
-interface ToolBuffer {
-  index: number;
-  id: string;
-  name: string;
-  args: string;
-}
-
-function applyToolDelta(buffers: Map<number, ToolBuffer>, delta: ToolCallChunkDelta): void {
-  let buf = buffers.get(delta.index);
-  if (!buf) {
-    buf = { index: delta.index, id: delta.id ?? "", name: "", args: "" };
-    buffers.set(delta.index, buf);
-  }
-  if (delta.id) buf.id = delta.id;
-  // OpenAI 协议：name 只在首 chunk 给完整值，后续 chunks 不带 name 字段。
-  // 用 `=` 而不是 `+=` 防御非标 implementation 在每个 chunk 都重发 name 时拼出
-  // "show_chaptershow_chapter"（v4 盲审 P1-4）。
-  if (delta.function?.name) buf.name = delta.function.name;
-  if (delta.function?.arguments) buf.args += delta.function.arguments;
-}
-
-function finalizeToolCalls(buffers: Map<number, ToolBuffer>): ToolCall[] {
-  return [...buffers.values()]
-    .sort((a, b) => a.index - b.index)
-    .map((b, i) => ({
-      id: b.id || `tc-${Date.now()}-${i}`,
-      type: "function" as const,
-      function: { name: b.name, arguments: b.args || "{}" },
-    }));
-}
-
 function nextDraftLabel(existingLabels: string[]): string {
   const used = new Set(existingLabels);
   for (let i = 0; i < 26; i++) {
@@ -203,55 +169,6 @@ function looksLikeWritingIntent(userInput: string): boolean {
   if (WRITING_INTENT_RE.test(trimmed)) return true;
   if (trimmed.length >= WRITING_INTENT_LONG_THRESHOLD) return true;
   return false;
-}
-
-/**
- * 增量从 partial JSON tool args 中提取 `"content"` 字段当前已累积的字符串。
- * 用于 chat_reply tool 流式 UX：args 是 stringified JSON，但 LLM 边累积边 stream，
- * 我们手动 partial-parse content 字段每次 delta 取 diff emit 给 UI 实时渲染。
- *
- * 处理 JSON 字符串的转义（\n/\t/\"/\\/\uXXXX 等）；遇到不完整 escape 时保守返回
- * 已 parse 的部分（下一次 args 增长后再补全）。返回 null 表示 `"content"` 字段
- * 还没出现。
- */
-function extractPartialChatReplyContent(args: string): string | null {
-  const keyMatch = /"content"\s*:\s*"/.exec(args);
-  if (!keyMatch) return null;
-  let i = keyMatch.index + keyMatch[0].length;
-  let result = "";
-  while (i < args.length) {
-    const ch = args[i];
-    if (ch === "\\") {
-      if (i + 1 >= args.length) return result; // 不完整 escape，等下一次
-      const next = args[i + 1];
-      switch (next) {
-        case "n": result += "\n"; break;
-        case "t": result += "\t"; break;
-        case "r": result += "\r"; break;
-        case '"': result += '"'; break;
-        case "\\": result += "\\"; break;
-        case "/": result += "/"; break;
-        case "b": result += "\b"; break;
-        case "f": result += "\f"; break;
-        case "u": {
-          if (i + 5 >= args.length) return result;
-          const hex = args.slice(i + 2, i + 6);
-          if (!/^[0-9a-fA-F]{4}$/.test(hex)) return result;
-          result += String.fromCharCode(parseInt(hex, 16));
-          i += 6;
-          continue;
-        }
-        default: result += next; break;
-      }
-      i += 2;
-    } else if (ch === '"') {
-      return result; // 闭合引号，content 已完整
-    } else {
-      result += ch;
-      i++;
-    }
-  }
-  return result; // 未到闭合引号，partial 返回
 }
 
 /**
@@ -546,7 +463,7 @@ export async function* dispatch_simple_chat(
           // chat_reply 流式：每次 delta 后 partial-parse content emit 增量
           for (const buf of toolBuffers.values()) {
             if (buf.name !== SIMPLE_TOOL_CHAT_REPLY) continue;
-            const partial = extractPartialChatReplyContent(buf.args);
+            const partial = extractPartialJsonStringField(buf.args, "content");
             if (partial !== null && partial.length > chatReplyEmittedLen) {
               const delta = partial.slice(chatReplyEmittedLen);
               yield { type: "chat_reply_chunk", data: delta };
