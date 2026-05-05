@@ -215,6 +215,12 @@ export async function* runAgentLoop<E>(
       const hasTools = toolBuffers.size > 0;
       const forceToolOnly = finishReason === "tool_calls";
 
+      // DECLARED_TOOLS_BUT_EMPTY guard — no retry, immediate terminal
+      if (forceToolOnly && !hasTools) {
+        yield { type: "declared_tools_but_empty_terminal" };
+        return;
+      }
+
       // EMPTY_RESPONSE guard
       if (!hasFullText && !hasTools) {
         if (config.onGuardRetry && emptyGuardCount < maxGuardRetries) {
@@ -231,12 +237,6 @@ export async function* runAgentLoop<E>(
           }
         }
         yield { type: "empty_response_terminal" };
-        return;
-      }
-
-      // DECLARED_TOOLS_BUT_EMPTY guard
-      if (forceToolOnly && !hasTools) {
-        yield { type: "declared_tools_but_empty_terminal" };
         return;
       }
 

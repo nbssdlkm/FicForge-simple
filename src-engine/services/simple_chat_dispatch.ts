@@ -24,7 +24,7 @@ import type { Settings } from "../domain/settings.js";
 import type { ChapterRepository } from "../repositories/interfaces/chapter.js";
 import type { DraftRepository } from "../repositories/interfaces/draft.js";
 import type { PlatformAdapter } from "../platform/adapter.js";
-import type { LLMProvider, Message, ToolCall, ToolChoice, ToolDefinition } from "../llm/provider.js";
+import type { LLMProvider, Message, ToolCall, ToolDefinition } from "../llm/provider.js";
 import { LLMError } from "../llm/provider.js";
 import { create_provider, resolve_llm_config, resolve_llm_params } from "../llm/config_resolver.js";
 import { assemble_context_simple } from "./context_assembler.js";
@@ -35,7 +35,8 @@ import type { GeneratedWith } from "../domain/generated_with.js";
 import { now_utc, joinPath } from "../repositories/implementations/file_utils.js";
 import { get_tools_for_mode } from "../domain/settings_tools.js";
 import { SIMPLE_AGENT_MAX_ITER } from "../config/simple_features.js";
-import { type ToolBuffer, applyToolDelta, finalizeToolCalls, extractPartialJsonStringField } from "./tool_stream_buffer.js";
+import { extractPartialJsonStringField } from "./tool_stream_buffer.js";
+import { runAgentLoop, type AgentLoopConfig, type AgentLoopEvent } from "./agent_loop.js";
 import { repairAndValidateToolArgs, type RepairTrace } from "./tool_args_repair.js";
 import { SIMPLE_TOOL_SCHEMAS, SIMPLE_TOOL_PATH_FIELDS } from "../domain/simple_tools_zod.js";
 import { createTelemetry, type TelemetrySink } from "./agent_telemetry.js";
@@ -349,7 +350,16 @@ async function loadMdDir(adapter: PlatformAdapter, dirPath: string): Promise<Rec
 }
 
 // ---------------------------------------------------------------------------
-// 主流程
+// Business event types — simple-specific 事件透传给 agent_loop
+// ---------------------------------------------------------------------------
+
+type SimpleBusinessEvent =
+  | { kind: "chat_reply_chunk"; data: string }
+  | { kind: "done_text"; data: { full_text: string; draft_label: string; chapter_num: number; generated_with: GeneratedWith } }
+  | { kind: "done_tools"; data: { tool_calls: ToolCall[] } };
+
+// ---------------------------------------------------------------------------
+// 主流程 —─ delegate 到 runAgentLoop (agent_loop.ts Layer 3)
 // ---------------------------------------------------------------------------
 
 export async function* dispatch_simple_chat(
@@ -367,10 +377,6 @@ export async function* dispatch_simple_chat(
 
   const telemetry = _telemetry_override ?? createTelemetry();
 
-  // Awais 帖子核心 telemetry 价值（"模型一退化用户没发现，日志已经能看出"）：
-  // 每次 repairToolArgs 调用后逐条 emit tool_input_repaired (per RepairTrace) +
-  // tool_input_invalid (when !success)。所有 3 个 dispatch repairToolArgs 调用点
-  // (read-only 2 处 + mutating batch 1 处) 共用此 helper。
   const emitRepairTelemetry = (
     toolName: string,
     repaired: { repairs: RepairTrace[]; success: boolean },
@@ -389,15 +395,14 @@ export async function* dispatch_simple_chat(
         kind: "tool_input_invalid",
         agentName: SIMPLE_AGENT_NAME,
         toolName,
-        // RepairResult 不直接给 issue count，0 占位（D-0046 决策可改为 remainingIssues.length）
         remainingIssueCount: 0,
       });
     }
   };
 
   let label = "";
-  let fullText = "";          // 仅 latest iter 的累积，partial rescue 用
   const startTime = performance.now();
+  let lastIterFullText = "";
 
   try {
     const llmConfig = resolve_llm_config(session_llm, project, settings);
@@ -410,8 +415,6 @@ export async function* dispatch_simple_chat(
       loadMdDir(adapter, joinPath(au_id, "worldbuilding")),
     ]);
 
-    // 一次性 assemble：systemMessage（项目参考资料） / userMessage（user_input）/ max_tokens
-    // 不变；agent loop 各 iter 复用。简版"全塞" + 1M ctx，不需要每 iter 重算 budget。
     const ctx = await assemble_context_simple(
       project, state, user_input,
       chapter_repo, au_id,
@@ -419,451 +422,320 @@ export async function* dispatch_simple_chat(
     );
     const { systemMessage, userMessage, max_tokens } = ctx;
 
-    const tools = (_tools_override ?? (get_tools_for_mode("simple") as unknown as ToolDefinition[]));
+    const tools = _tools_override ?? (get_tools_for_mode("simple") as unknown as ToolDefinition[]);
 
-    // partial rescue 安全网：label 必须在 streaming 前分配（v4 盲审 2026-05-04 P0-2），
-    // 否则 catch 路径 `if (fullText && label)` 永远为 false → 已 stream 的部分文本
-    // 静默丢失。agent loop 中每个 iter 走 text 路径都会用同一 label（draft 写在
-    // 最后一次写入；中间 iter 不写 draft，所以 list-once 没问题）。
     const existingDrafts = await draft_repo.list_by_chapter(au_id, chapter_num);
     label = nextDraftLabel(existingDrafts.map((d) => d.variant));
 
-    // agent loop internal history：从外部 history 拷贝起步，把 user_input 进 history
-    // 一次（之后 iter 都从 internalHistory 拼 messages）。read-only tool 自动 fetch
-    // 后会 push assistant.tool_calls + tool result 进来。
-    const internalHistory: Message[] = [...history, userMessage];
-
-    // chat_reply 偏离 guard：若 user_input 不像续写指令，suppress token emit 直到
-    // classify 完成（避免 retry 时已经 stream 的 token 卡在 UI draft），最多重试
-    // MAX_CHAT_REPLY_GUARD_RETRIES 次注入 hint。详见 looksLikeWritingIntent 注释。
     const isWritingIntent = looksLikeWritingIntent(user_input);
-    let chatReplyGuardCount = 0;
-    const MAX_CHAT_REPLY_GUARD_RETRIES = 2;
+    const suppressTokens = !isWritingIntent;
 
-    for (let iter = 0; iter < SIMPLE_AGENT_MAX_ITER; iter++) {
-      // iter 间显式 abort 检查：generateStream 内部 throw AbortError 会被 outer catch
-      // 重 throw，但 iter N 完成 → iter N+1 开始之间也要能短路（read-only fetch 后
-      // 用户突然 cancel）。
-      if (signal?.aborted) {
-        throw new DOMException("aborted", "AbortError");
-      }
+    // Per-iter mutable state (reset by onIterStart)
+    let bufferedTokens: string[] = [];
+    let chatReplyEmittedLen = 0;
+    let chatReplyStreamingActive = false;
 
-      // 每 iter 重置流式累积器（fullText 在 partial rescue 用，先 reset）
-      fullText = "";
-      let reasoningContent = ""; // thinking 模型 chain-of-thought，多轮回传必须
-      const toolBuffers = new Map<number, ToolBuffer>();
-      let inputTokens = 0;
-      let outputTokens: number | null = null;
-      let finishReason: string | null = null;
-
-      // chat_reply guard token 缓冲：非续写意图时 token 先缓冲不 emit，等 classify
-      // 完成；如果走 text path 且需要 retry，丢弃；如果走 tool path 或最终决定接受
-      // text path（用户可能用单字"嘿"实际想写章节，guard 上限到达后 fallback），
-      // 一次性 flush 给 UI（虽然延迟感稍重但避免 UI 看到部分草稿）。
-      const suppressTokens = !isWritingIntent;
-      const bufferedTokens: string[] = [];
-
-      // chat_reply 流式：跟 toolBuffers 累积同步 partial-parse content 字段，emit
-      // 增量给 UI。streamingActive 后 hasChatReply terminal 路径不再 emit chat_reply
-      // 的 tool_call (避免 UI 重复 append)。
-      let chatReplyEmittedLen = 0;
-      let chatReplyStreamingActive = false;
-
-      const messages: Message[] = [systemMessage, ...internalHistory];
-
-      // 注：forced tool_choice 路径（shouldForceChatReply）暂时禁用 ——
-      // DeepSeek-reasoner API 直接拒收非 "auto" 的 tool_choice（"does not support
-      // this tool_choice"，2026-05-04 真机复现）。仅当模型支持 forced function
-      // call 时才能启用，留待 provider capability 探测层落地后再开。
-      // 当前依赖 prompt 硬约束 + chat_reply tool description + post-processing
-      // guard retry（v4-pro C-2 review B-2 LangGraph 标准做法）防偏离。
-      const toolChoice: ToolChoice = "auto";
-
-      for await (const chunk of provider.generateStream({
-        messages,
-        max_tokens,
-        temperature: llmParams.temperature,
-        top_p: llmParams.top_p,
-        tools,
-        tool_choice: toolChoice,
-        signal,
-      })) {
-        if (chunk.delta) {
-          fullText += chunk.delta;
-          if (suppressTokens) {
-            bufferedTokens.push(chunk.delta);
-          } else {
-            yield { type: "token", data: chunk.delta };
-          }
+    const config: AgentLoopConfig<SimpleBusinessEvent> = {
+      agentName: SIMPLE_AGENT_NAME,
+      maxIter: SIMPLE_AGENT_MAX_ITER,
+      tools,
+      toolChoice: "auto",
+      zodSchemas: SIMPLE_TOOL_SCHEMAS,
+      pathFields: SIMPLE_TOOL_PATH_FIELDS,
+      isReadOnlyTool,
+      isMutatingTool,
+      isTerminalTool: (name) => name === SIMPLE_TOOL_CHAT_REPLY,
+      executeReadTool: async (name, args, _sig) => executeReadTool(name, args, { au_id, chapter_repo, adapter }),
+      onIterStart: async () => {
+        bufferedTokens = [];
+        chatReplyEmittedLen = 0;
+        chatReplyStreamingActive = false;
+        lastIterFullText = "";
+      },
+      onTokenChunk: (delta) => {
+        lastIterFullText += delta;
+        if (suppressTokens) {
+          bufferedTokens.push(delta);
+          return false;
         }
-        if (chunk.reasoning_delta) {
-          reasoningContent += chunk.reasoning_delta;
-        }
-        if (chunk.tool_call_deltas) {
-          for (const d of chunk.tool_call_deltas) applyToolDelta(toolBuffers, d);
-          // chat_reply 流式：每次 delta 后 partial-parse content emit 增量
-          for (const buf of toolBuffers.values()) {
-            if (buf.name !== SIMPLE_TOOL_CHAT_REPLY) continue;
-            const partial = extractPartialJsonStringField(buf.args, "content");
-            if (partial !== null && partial.length > chatReplyEmittedLen) {
-              const delta = partial.slice(chatReplyEmittedLen);
-              yield { type: "chat_reply_chunk", data: delta };
-              chatReplyEmittedLen = partial.length;
-              chatReplyStreamingActive = true;
-            }
-          }
-        }
-        if (chunk.input_tokens !== null) inputTokens = chunk.input_tokens;
-        if (chunk.output_tokens !== null) outputTokens = chunk.output_tokens;
-        if (chunk.finish_reason !== null) finishReason = chunk.finish_reason;
-      }
+        return true;
+      },
+      onToolCallDelta: (buf) => {
+        if (buf.name !== SIMPLE_TOOL_CHAT_REPLY) return undefined;
+        const partial = extractPartialJsonStringField(buf.args, "content");
+        if (partial === null || partial.length <= chatReplyEmittedLen) return undefined;
+        const delta = partial.slice(chatReplyEmittedLen);
+        chatReplyEmittedLen = partial.length;
+        chatReplyStreamingActive = true;
+        return [{ type: "business", data: { kind: "chat_reply_chunk", data: delta } }];
+      },
+      onTextPathTerminal: async (iterCtx) => {
+        const hasMutatingInBatch = iterCtx.toolCalls.some((c) => isMutatingTool(c.function.name));
+        const emitText = iterCtx.hasFullText && !hasMutatingInBatch;
+        const emitTools = iterCtx.hasTools;
 
-      const hasFullText = fullText.length > 0;
-      const hasTools = toolBuffers.size > 0;
-      const forceToolOnly = finishReason === "tool_calls";
-
-      // === chat_reply guard retry（v4-pro C-2 review B-2 LangGraph 标准做法）===
-      // 用户消息不像续写意图 + LLM 走 text path（text 非空 + 无 tool）→ LLM 偏离了
-      // chat_reply 路径，渲染成 writing-draft 卡片误导用户。注入 hint 让 LLM 重试。
-      // suppressTokens 模式下 buffered token 还没 emit 给 UI，retry 直接丢弃即可。
-      if (
-        suppressTokens &&
-        !forceToolOnly &&
-        hasFullText &&
-        !hasTools &&
-        chatReplyGuardCount < MAX_CHAT_REPLY_GUARD_RETRIES
-      ) {
-        chatReplyGuardCount++;
-        telemetry.emit({
-          kind: "chat_reply_deviation_guard",
-          agentName: SIMPLE_AGENT_NAME,
-          count: chatReplyGuardCount,
-          iter,
-        });
-        // 注入 user-role hint（thinking 模型对 user-role 指令权重 > system message middle 段）
-        internalHistory.push({
-          role: "user",
-          content: language === "en"
-            ? "[system note] You replied with plain text but the user message was not a writing instruction. Please use the chat_reply tool to respond (put your reply in the content field)."
-            : "[系统提示] 你刚才用纯文本回复了，但用户消息不是续写指令。请改用 chat_reply tool 重新回复（把要说的话填在 content 字段）。",
-        });
-        // bufferedTokens 自动作废（每 iter 重新声明）；fullText 也会在下个 iter 重置
-        continue;
-      }
-
-      // === 协议异常防御（v4 二次盲审 2026-05-04）—— terminal ===
-      if (forceToolOnly && !hasTools) {
-        yield {
-          type: "error",
-          data: {
-            error_code: "DECLARED_TOOLS_BUT_EMPTY",
-            message: language === "en"
-              ? "Model declared tool_calls but produced no tool call. Please retry."
-              : "模型声明要调用工具但没产出有效 tool call，请重试。",
-            actions: [],
-            partial_draft_label: null,
-          },
-        };
-        return;
-      }
-      if (!hasFullText && !hasTools) {
-        // 一次性 retry 给模型：可能是 thinking 模型把全部 budget 花在 reasoning 链没
-        // 输出实际 content。注入 hint 让模型简洁回复（v4-pro C-2 review LangGraph
-        // guard 模式）。重试上限到达才 emit error 终结。
-        if (chatReplyGuardCount < MAX_CHAT_REPLY_GUARD_RETRIES) {
-          chatReplyGuardCount++;
+        if (iterCtx.hasFullText && hasMutatingInBatch) {
           telemetry.emit({
-            kind: "empty_response_guard",
+            kind: "double_emit_with_mutating_tool",
             agentName: SIMPLE_AGENT_NAME,
-            count: chatReplyGuardCount,
-            iter,
-          });
-          internalHistory.push({
-            role: "user",
-            content: language === "en"
-              ? "[system note] Your previous response was empty. Please respond with chat_reply tool (concise content) or write the chapter body if applicable."
-              : "[系统提示] 你刚才返回空响应。请用 chat_reply tool 简洁回复，或者如果是续写则直接输出章节正文。",
-          });
-          continue;
-        }
-        yield {
-          type: "error",
-          data: {
-            error_code: "EMPTY_RESPONSE",
-            message: language === "en"
-              ? "Model returned empty response. Please retry."
-              : "模型返回空响应，请重试。",
-            actions: [],
-            partial_draft_label: null,
-          },
-        };
-        return;
-      }
-
-      // === 分流 ===
-      // 优先 forceToolOnly 路径：可能 continue（read-only fetch + 注 history）或
-      // terminal（chat_reply / mutating tool valid args / 协议异常）或 retry（args 不全）。
-      if (forceToolOnly) {
-        if (hasFullText) {
-          telemetry.emit({
-            kind: "force_tool_only_with_text",
-            agentName: SIMPLE_AGENT_NAME,
-            fullTextLen: fullText.length,
+            fullTextLen: iterCtx.fullText.length,
           });
         }
-        const calls = finalizeToolCalls(toolBuffers);
 
-        // chat_reply 是 terminal。LLM 同 batch 混调 chat_reply + read-only 时（实测
-        // 真机出现），需要先 fetch read-only 把 tool_result 配对持久化，再 emit chat_reply
-        // terminal。否则 chat.yaml 会留下 orphan assistant.tool_calls (来自 read-only)
-        // 没有对应 tool message，下一轮 OpenAI 报 400 "insufficient tool messages
-        // following tool_calls message"（真机 2026-05-04 复现）。
+        const events: AgentLoopEvent<SimpleBusinessEvent>[] = [];
+
+        if (suppressTokens && emitText && bufferedTokens.length > 0) {
+          for (const t of bufferedTokens) events.push({ type: "token", data: t });
+        }
+
+        if (emitText) {
+          const elapsedMs = Math.trunc(performance.now() - startTime);
+          const ts = now_utc();
+          const gw = createGeneratedWith({
+            mode: llmConfig.mode,
+            model: modelName,
+            temperature: llmParams.temperature,
+            top_p: llmParams.top_p,
+            input_tokens: iterCtx.inputTokens,
+            output_tokens: iterCtx.outputTokens ?? 0,
+            char_count: iterCtx.fullText.length,
+            duration_ms: elapsedMs,
+            generated_at: ts,
+          });
+          const draft = createDraft({ au_id, chapter_num, variant: label, content: iterCtx.fullText, generated_with: gw });
+          await withAuLock(au_id, async () => { await draft_repo.save(draft); });
+          events.push({
+            type: "business",
+            data: { kind: "done_text", data: { full_text: iterCtx.fullText, draft_label: label, chapter_num, generated_with: gw } },
+          });
+        }
+
+        if (emitTools) {
+          for (const c of iterCtx.toolCalls) events.push({ type: "tool_call", data: c });
+          events.push({ type: "business", data: { kind: "done_tools", data: { tool_calls: iterCtx.toolCalls } } });
+        }
+
+        return events;
+      },
+      onForceToolPath: async (calls, iterCtx) => {
+        const events: AgentLoopEvent<SimpleBusinessEvent>[] = [];
         const hasChatReply = calls.some((c) => c.function.name === SIMPLE_TOOL_CHAT_REPLY);
+
+        // Branch 1: chat_reply terminal (含 mixed read-only)
         if (hasChatReply) {
-          // Phase A: 先处理 read-only tools（fetch + emit pair）
           const readOnlyCalls = calls.filter((c) => isReadOnlyTool(c.function.name));
           for (const c of readOnlyCalls) {
-            if (signal?.aborted) {
-              throw new DOMException("aborted", "AbortError");
-            }
-            yield { type: "tool_call", data: c };
+            if (signal?.aborted) throw new DOMException("aborted", "AbortError");
+            events.push({ type: "tool_call", data: c });
             const repaired = repairToolArgs(c.function.name, c.function.arguments);
             emitRepairTelemetry(c.function.name, repaired);
             const result = await executeReadTool(c.function.name, repaired.args, { au_id, chapter_repo, adapter });
-            if (signal?.aborted) {
-              throw new DOMException("aborted", "AbortError");
-            }
-            yield {
+            if (signal?.aborted) throw new DOMException("aborted", "AbortError");
+            events.push({
               type: "tool_result",
-              data: {
-                tool_call_id: c.id,
-                tool_name: c.function.name,
-                content: result.content,
-                ...(result.errorMessage !== undefined ? { error_message: result.errorMessage } : {}),
-              },
-            };
+              data: { tool_call_id: c.id, tool_name: c.function.name, content: result.content, ...(result.errorMessage !== undefined ? { error_message: result.errorMessage } : {}) },
+            });
           }
-          // Phase B: chat_reply (+ any other non-read-only tool, 兜底场景) emit terminal
-          // 流式 chat_reply 路径：UI 已经收过 chat_reply_chunk 增量 append，再 emit
-          // tool_call(chat_reply) 会让 onToolCall chat_reply 分支重复 append（UI 看到
-          // 两条同内容的 assistant message）。所以流式过的 chat_reply 跳过 tool_call。
           const restCalls = calls.filter((c) => !isReadOnlyTool(c.function.name));
           for (const c of restCalls) {
-            if (c.function.name === SIMPLE_TOOL_CHAT_REPLY && chatReplyStreamingActive) {
-              continue;
-            }
-            yield { type: "tool_call", data: c };
+            if (c.function.name === SIMPLE_TOOL_CHAT_REPLY && chatReplyStreamingActive) continue;
+            events.push({ type: "tool_call", data: c });
           }
-          yield { type: "done_tools", data: { tool_calls: calls } };
-          return;
+          events.push({ type: "business", data: { kind: "done_tools", data: { tool_calls: calls } } });
+          return { mode: "terminal", events };
         }
 
+        // Branch 2: all read-only continue
         const allReadOnly = calls.every((c) => isReadOnlyTool(c.function.name));
         if (allReadOnly) {
-          // 自动 fetch + 注 internalHistory + emit tool_result + continue
-          // 注 assistant 消息（含 tool_calls）让 LLM 下一轮看到自己上一步的决定
-          internalHistory.push({
+          iterCtx.internalHistory.push({
             role: "assistant",
-            content: fullText, // 通常空
+            content: iterCtx.fullText,
             tool_calls: calls,
-            // thinking 模型多轮要求回传 reasoning_content（DeepSeek API 400 修复）
-            ...(reasoningContent ? { reasoning_content: reasoningContent } : {}),
+            ...(iterCtx.reasoningContent ? { reasoning_content: iterCtx.reasoningContent } : {}),
           });
           for (const c of calls) {
-            // executeReadTool 内部 await 不可中断（adapter.readFile 没接 signal）；
-            // 在每个 fetch 前 / 后做 abort check，让用户 cancel 在多 read-only 调用
-            // 之间能短路（v4-pro C3 review P0-1）。
-            if (signal?.aborted) {
-              throw new DOMException("aborted", "AbortError");
-            }
-            yield { type: "tool_call", data: c };
+            if (signal?.aborted) throw new DOMException("aborted", "AbortError");
+            events.push({ type: "tool_call", data: c });
             const repaired = repairToolArgs(c.function.name, c.function.arguments);
             emitRepairTelemetry(c.function.name, repaired);
             const result = await executeReadTool(c.function.name, repaired.args, { au_id, chapter_repo, adapter });
-            if (signal?.aborted) {
-              throw new DOMException("aborted", "AbortError");
-            }
-            yield {
+            if (signal?.aborted) throw new DOMException("aborted", "AbortError");
+            events.push({
               type: "tool_result",
-              data: {
-                tool_call_id: c.id,
-                tool_name: c.function.name,
-                content: result.content,
-                ...(result.errorMessage !== undefined ? { error_message: result.errorMessage } : {}),
-              },
-            };
-            internalHistory.push({
+              data: { tool_call_id: c.id, tool_name: c.function.name, content: result.content, ...(result.errorMessage !== undefined ? { error_message: result.errorMessage } : {}) },
+            });
+            iterCtx.internalHistory.push({
               role: "tool",
               tool_call_id: c.id,
               content: result.content,
             });
           }
-          continue; // 下一轮 iter
+          return { mode: "continue", events };
         }
 
-        // 包含 mutating tool（或不识别的 tool）—— validate args，缺字段则 inject
-        // error tool_result 让 LLM retry；args 都齐则 emit ToolCallCard + break PENDING。
+        // Branch 3: mutating (含 mixed, no chat_reply) — validate args
         const validations = calls.map((c) => {
           const repaired = repairToolArgs(c.function.name, c.function.arguments);
           emitRepairTelemetry(c.function.name, repaired);
           return {
             call: c,
             isMutating: isMutatingTool(c.function.name),
-            parsedArgs: repaired.args,
             valid: repaired.success,
             retryHint: repaired.retryHint,
-            repairs: repaired.repairs,
           };
         });
         const hasInvalidArgs = validations.some((v) => v.isMutating && !v.valid);
 
         if (hasInvalidArgs) {
-          // 注 assistant.tool_calls + 每个 tool 的 result（错误描述 / batch retry hint）
-          internalHistory.push({
+          iterCtx.internalHistory.push({
             role: "assistant",
-            content: fullText,
+            content: iterCtx.fullText,
             tool_calls: calls,
-            ...(reasoningContent ? { reasoning_content: reasoningContent } : {}),
+            ...(iterCtx.reasoningContent ? { reasoning_content: iterCtx.reasoningContent } : {}),
           });
           for (const v of validations) {
             const c = v.call;
-            // valid 兄弟 tool 收到 BATCH_RETRY 时附原始 args，让 LLM 直接拷贝原 call
-            // 而非依赖记忆重新生成（v4-pro C3 review P1-7：DeepSeek 重试不可靠）。
-            // 失败 tool 的 errContent 走 Layer 1 retryHint（已含 "注意：" 前缀 +
-            // 字段名 + 模型可读描述），替代旧 hardcode "TOOL_ARGS_INVALID:"。
             const errContent = !v.valid
               ? (v.retryHint ?? `注意：工具 ${c.function.name} 参数无效，请重试。`)
               : `TOOL_BATCH_RETRY: a sibling tool call had invalid args; please reissue this call next round if still needed. Original call: ${c.function.name}(${c.function.arguments || "{}"})`;
-            yield {
+            events.push({
               type: "tool_result",
               data: {
                 tool_call_id: c.id,
                 tool_name: c.function.name,
                 content: errContent,
-                error_message: !v.valid
-                  ? `${c.function.name} 参数无效，已让 AI 重试`
-                  : undefined,
+                error_message: !v.valid ? `${c.function.name} 参数无效，已让 AI 重试` : undefined,
               },
-            };
-            internalHistory.push({
+            });
+            iterCtx.internalHistory.push({
               role: "tool",
               tool_call_id: c.id,
               content: errContent,
             });
           }
-          continue; // 下一轮 iter
+          return { mode: "continue", events };
         }
 
-        // mutating args 都齐：emit ToolCallCard 路径（PENDING_USER_CONFIRM terminal）
-        // **不**注入 internalHistory；用户 confirm 后 SimpleChatPanel 会另起 dispatch
-        // round 携 modify result 喂回（Phase 2 接通）。
-        for (const c of calls) yield { type: "tool_call", data: c };
-        yield { type: "done_tools", data: { tool_calls: calls } };
-        return;
-      }
-
-      // text 路径（finish≠'tool_calls'）—— terminal
-      // 双 emit 分流（2026-05-04 真机 P0 修复）：LLM 同时产出 fullText + 任何 mutating
-      // tool 时，fullText 大概率是"解释 / 确认"语句而非章节正文（用户在改设定，不是
-      // 写章节）。把 fullText 当 chapter 写 draft 会误导用户走"接受为第 N 章"流程
-      // → 改为不 emit done_text，靠 onDoneTools 把 streaming draft 标 discarded
-      // (v4 盲审 P0-1 已有 UI 逻辑兼容)。read-only tool 双 emit 仍保留旧行为
-      // (LLM 写 chapter + 顺手调 show 罕见但不冲突)。
-      const elapsedMs = Math.trunc(performance.now() - startTime);
-      const ts = now_utc();
-      const allCallsForCheck = finalizeToolCalls(toolBuffers);
-      const hasMutatingInBatch = allCallsForCheck.some((c) => isMutatingTool(c.function.name));
-      const emitText = hasFullText && !hasMutatingInBatch;
-      const emitTools = hasTools;
-
-      if (hasFullText && hasMutatingInBatch) {
-        telemetry.emit({
-          kind: "double_emit_with_mutating_tool",
-          agentName: SIMPLE_AGENT_NAME,
-          fullTextLen: fullText.length,
-        });
-      }
-
-      // 走到这里说明 chat_reply guard retry 上限已达 / 已被绕过；如果 suppressTokens
-      // 模式下有 buffered token，flush 给 UI 让 done_text 之前 chunks 可见。
-      if (suppressTokens && emitText && bufferedTokens.length > 0) {
-        for (const t of bufferedTokens) yield { type: "token", data: t };
-      }
-
-      if (emitText) {
-        const gw = createGeneratedWith({
-          mode: llmConfig.mode,
-          model: modelName,
-          temperature: llmParams.temperature,
-          top_p: llmParams.top_p,
-          input_tokens: inputTokens,
-          output_tokens: outputTokens ?? 0,
-          char_count: fullText.length,
-          duration_ms: elapsedMs,
-          generated_at: ts,
-        });
-
-        const draft = createDraft({
-          au_id, chapter_num, variant: label,
-          content: fullText, generated_with: gw,
-        });
-        await withAuLock(au_id, async () => {
-          await draft_repo.save(draft);
-        });
-
-        yield {
-          type: "done_text",
-          data: {
-            full_text: fullText,
-            draft_label: label,
-            chapter_num,
-            generated_with: gw,
-          },
-        };
-      }
-
-      if (emitTools) {
-        const calls = finalizeToolCalls(toolBuffers);
-        for (const c of calls) yield { type: "tool_call", data: c };
-        yield { type: "done_tools", data: { tool_calls: calls } };
-      }
-      return; // text 路径必 terminal
-    }
-
-    // iter 跑满未 return —— 死循环 read-only fetch 或 args invalid retry
-    yield {
-      type: "error",
-      data: {
-        error_code: "AGENT_MAX_ITERATIONS",
-        message: language === "en"
-          ? `Agent loop exceeded ${SIMPLE_AGENT_MAX_ITER} iterations without reaching a terminal action. Please simplify the request or split into multiple steps.`
-          : `Agent 超 ${SIMPLE_AGENT_MAX_ITER} 轮未到终态，请简化请求或拆分多步。`,
-        actions: [],
-        partial_draft_label: null,
+        // mutating valid → emit + terminal break
+        for (const c of calls) events.push({ type: "tool_call", data: c });
+        events.push({ type: "business", data: { kind: "done_tools", data: { tool_calls: calls } } });
+        return { mode: "terminal", events };
       },
+      onGuardRetry: (kind, ctx) => {
+        if (kind === "deviation") {
+          if (!suppressTokens) return null;
+          telemetry.emit({
+            kind: "chat_reply_deviation_guard",
+            agentName: SIMPLE_AGENT_NAME,
+            count: ctx.count + 1,
+            iter: ctx.iter,
+          });
+          return {
+            role: "user",
+            content: language === "en"
+              ? "[system note] You replied with plain text but the user message was not a writing instruction. Please use the chat_reply tool to respond (put your reply in the content field)."
+              : "[系统提示] 你刚才用纯文本回复了，但用户消息不是续写指令。请改用 chat_reply tool 重新回复（把要说的话填在 content 字段）。",
+          };
+        }
+        telemetry.emit({
+          kind: "empty_response_guard",
+          agentName: SIMPLE_AGENT_NAME,
+          count: ctx.count + 1,
+          iter: ctx.iter,
+        });
+        return {
+          role: "user",
+          content: language === "en"
+            ? "[system note] Your previous response was empty. Please respond with chat_reply tool (concise content) or write the chapter body if applicable."
+            : "[系统提示] 你刚才返回空响应。请用 chat_reply tool 简洁回复，或者如果是续写则直接输出章节正文。",
+        };
+      },
+      onPartialRescue: async (text) => {
+        if (!text || !label) return { rescued: false };
+        const partial = createDraft({ au_id, chapter_num, variant: label, content: text });
+        try {
+          await withAuLock(au_id, async () => { await draft_repo.save(partial); });
+          telemetry.emit({
+            kind: "partial_draft_rescued",
+            agentName: SIMPLE_AGENT_NAME,
+            label,
+            len: text.length,
+          });
+          return { rescued: true, label };
+        } catch {
+          return { rescued: false };
+        }
+      },
+      telemetry,
     };
-    return;
+
+    // 跑 runAgentLoop + 事件转换
+    const startMessages: Message[] = [systemMessage, ...history, userMessage];
+    for await (const ev of runAgentLoop(config, provider, startMessages, { max_tokens, temperature: llmParams.temperature, top_p: llmParams.top_p }, signal)) {
+      switch (ev.type) {
+        case "iter_start":
+          break;
+        case "max_iter_reached":
+          yield {
+            type: "error",
+            data: {
+              error_code: "AGENT_MAX_ITERATIONS",
+              message: language === "en"
+                ? `Agent loop exceeded ${SIMPLE_AGENT_MAX_ITER} iterations without reaching a terminal action. Please simplify the request or split into multiple steps.`
+                : `Agent 超 ${SIMPLE_AGENT_MAX_ITER} 轮未到终态，请简化请求或拆分多步。`,
+              actions: [],
+              partial_draft_label: null,
+            },
+          };
+          return;
+        case "empty_response_terminal":
+          yield {
+            type: "error",
+            data: {
+              error_code: "EMPTY_RESPONSE",
+              message: language === "en" ? "Model returned empty response. Please retry." : "模型返回空响应，请重试。",
+              actions: [],
+              partial_draft_label: null,
+            },
+          };
+          return;
+        case "declared_tools_but_empty_terminal":
+          yield {
+            type: "error",
+            data: {
+              error_code: "DECLARED_TOOLS_BUT_EMPTY",
+              message: language === "en"
+                ? "Model declared tool_calls but produced no tool call. Please retry."
+                : "模型声明要调用工具但没产出有效 tool call，请重试。",
+              actions: [],
+              partial_draft_label: null,
+            },
+          };
+          return;
+        case "token":
+          yield { type: "token", data: ev.data };
+          break;
+        case "tool_call":
+          yield { type: "tool_call", data: ev.data };
+          break;
+        case "tool_result":
+          yield { type: "tool_result", data: ev.data };
+          break;
+        case "business": {
+          const data = ev.data;
+          if (data.kind === "chat_reply_chunk") yield { type: "chat_reply_chunk", data: data.data };
+          else if (data.kind === "done_text") yield { type: "done_text", data: data.data };
+          else if (data.kind === "done_tools") yield { type: "done_tools", data: data.data };
+          break;
+        }
+      }
+    }
   } catch (e) {
     if (e instanceof DOMException ? e.name === "AbortError" : e instanceof Error && e.name === "AbortError") {
       throw e;
     }
-
-    // 部分 text 救回为 draft（方便用户手工挽救）
-    if (fullText && label) {
-      const partial = createDraft({
-        au_id, chapter_num, variant: label, content: fullText,
-      });
-      try {
-        await withAuLock(au_id, async () => { await draft_repo.save(partial); });
-        telemetry.emit({
-          kind: "partial_draft_rescued",
-          agentName: SIMPLE_AGENT_NAME,
-          label,
-          len: fullText.length,
-        });
-      } catch { /* 已是兜底，再失败也不阻断 error 回报 */ }
-    }
-
+    // partial rescue 已在 onPartialRescue 内处理，这里只 emit error event
     if (e instanceof LLMError) {
       yield {
         type: "error",
@@ -871,21 +743,19 @@ export async function* dispatch_simple_chat(
           error_code: e.error_code,
           message: e.message,
           actions: e.actions,
-          partial_draft_label: fullText ? label : null,
+          partial_draft_label: lastIterFullText ? label : null,
         },
       };
       return;
     }
-
     yield {
       type: "error",
       data: {
         error_code: "DISPATCH_FAILURE",
         message: e instanceof Error ? e.message : String(e),
         actions: [],
-        partial_draft_label: fullText ? label : null,
+        partial_draft_label: lastIterFullText ? label : null,
       },
     };
   }
 }
-
