@@ -104,7 +104,7 @@ function buildConfig(
     isTerminalTool: (n: string) => n === FAKE_TERMINAL_TOOL,
     executeReadTool: async () => ({ content: "mock_result" }),
     onTextPathTerminal: async () => [{ type: "business", data: "TEXT_TERMINAL" }],
-    onForceToolPath: async () => [{ type: "business", data: "TOOL_TERMINAL" }],
+    onForceToolPath: async () => ({ mode: "terminal" as const, events: [{ type: "business", data: "TOOL_TERMINAL" }] }),
     ...overrides,
   };
 }
@@ -164,10 +164,10 @@ describe("runAgentLoop", () => {
         iterCount++;
         if (iterCount === 1) {
           // read-only → continue
-          return "continue";
+          return { mode: "continue" as const };
         }
         // terminal → business events
-        return [{ type: "business", data: "DONE" }];
+        return { mode: "terminal" as const, events: [{ type: "business", data: "DONE" }] };
       },
     });
 
@@ -215,7 +215,7 @@ describe("runAgentLoop", () => {
         onForceCalled = true;
         expect(calls).toHaveLength(1);
         expect(calls[0].function.name).toBe(FAKE_MUTATING_TOOL);
-        return [{ type: "business", data: "PENDING" }];
+        return { mode: "terminal" as const, events: [{ type: "business", data: "PENDING" }] };
       },
     });
 
@@ -283,10 +283,10 @@ describe("runAgentLoop", () => {
             tool_call_id: "tc_bad",
             content: "注意：字段 name 缺失，请修正",
           });
-          return "continue";
+          return { mode: "continue" as const };
         }
         // args corrected → terminal
-        return [{ type: "business", data: "PENDING" }];
+        return { mode: "terminal" as const, events: [{ type: "business", data: "PENDING" }] };
       },
     });
 
@@ -325,7 +325,7 @@ describe("runAgentLoop", () => {
         onForceCalled = true;
         expect(calls).toHaveLength(1);
         expect(calls[0].function.name).toBe(FAKE_TERMINAL_TOOL);
-        return [{ type: "business", data: "TERMINAL" }];
+        return { mode: "terminal" as const, events: [{ type: "business", data: "TERMINAL" }] };
       },
     });
 
@@ -359,10 +359,13 @@ describe("runAgentLoop", () => {
     const config = buildConfig({
       onGuardRetry: (kind, ctx) => {
         guardCalls++;
-        expect(kind).toBe("empty_response");
-        expect(ctx.count).toBe(0);
-        expect(ctx.iter).toBe(0);
-        return { role: "user", content: "[system] Please respond." };
+        if (kind === "empty_response") {
+          expect(ctx.count).toBe(0);
+          expect(ctx.iter).toBe(0);
+          return { role: "user", content: "[system] Please respond." };
+        }
+        // deviation guard: let text path proceed (no retry)
+        return null;
       },
       onTextPathTerminal: async (_ctx) => {
         return [{ type: "business", data: "TEXT_DONE" }];
@@ -371,7 +374,8 @@ describe("runAgentLoop", () => {
 
     const events = await collect(runAgentLoop(config, provider, [], { max_tokens: 100, temperature: 0, top_p: 1 }));
 
-    expect(guardCalls).toBe(1);
+    // onGuardRetry 被调两次：iter 0 empty_response guard + iter 1 deviation guard（后者返 null）
+    expect(guardCalls).toBe(2);
 
     // 应有两次 iter_start（retry 后第二 iter）
     expect(events.filter((e) => e.type === "iter_start")).toHaveLength(2);
@@ -405,7 +409,7 @@ describe("runAgentLoop", () => {
 
     const config = buildConfig({
       maxIter: 2,
-      onForceToolPath: async () => "continue",
+      onForceToolPath: async () => ({ mode: "continue" as const }),
     });
 
     const events = await collect(runAgentLoop(config, provider, [], { max_tokens: 100, temperature: 0, top_p: 1 }));
@@ -450,7 +454,7 @@ describe("runAgentLoop", () => {
         // business passthrough: emit extra business event alongside harness events
         return [{ type: "business", data: "STREAM_CHUNK" }];
       },
-      onForceToolPath: async () => [{ type: "business", data: "DONE" }],
+      onForceToolPath: async () => ({ mode: "terminal" as const, events: [{ type: "business", data: "DONE" }] }),
     });
 
     const events = await collect(runAgentLoop(config, provider, [], { max_tokens: 100, temperature: 0, top_p: 1 }));

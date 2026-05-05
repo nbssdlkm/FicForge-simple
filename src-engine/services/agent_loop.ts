@@ -47,6 +47,10 @@ export interface IterContext {
   hasTools: boolean;
   forceToolOnly: boolean;
   internalHistory: Message[];
+  /** 本 iter LLM API 返回的 input_tokens（首个非 null chunk 的值，0 表示 provider 未返回）。 */
+  inputTokens: number;
+  /** 本 iter LLM API 返回的 output_tokens（最后一个非 null chunk 的值，null 表示 provider 未返回）。 */
+  outputTokens: number | null;
 }
 
 /**
@@ -71,20 +75,43 @@ export interface AgentLoopConfig<E> {
   ) => Promise<{ content: string; errorMessage?: string }>;
 
   onIterStart?: (iter: number, history: Message[]) => void | Promise<void>;
-  onTokenChunk?: (delta: string, ctx: { iter: number }) => void;
+
+  /**
+   * 每个 token delta 回调。返 `false` 时 harness 不 yield 该 token（业务侧自行缓冲
+   * 并在合适时机 flush）；返 `true` / `void` / `undefined` 时正常 yield。
+   */
+  onTokenChunk?: (delta: string, ctx: { iter: number }) => boolean | void;
+
   onToolCallDelta?: (
     buffer: ToolBuffer,
     ctx: { iter: number },
   ) => AgentLoopEvent<E>[] | undefined;
+
   onTextPathTerminal: (ctx: IterContext) => Promise<AgentLoopEvent<E>[]>;
+
+  /**
+   * forceToolOnly 路径回调。返 `{ mode: "terminal", events }` 时 harness yield events
+   * 并 return；返 `{ mode: "continue", events? }` 时先 yield events（如有）再 continue
+   * 下一 iter。注意 `events` 为空且 mode=continue 时仅 continue 不 yield 任何事件。
+   */
   onForceToolPath: (
     calls: ToolCall[],
     ctx: IterContext,
-  ) => Promise<AgentLoopEvent<E>[] | "continue">;
+  ) => Promise<
+    | { mode: "terminal"; events: AgentLoopEvent<E>[] }
+    | { mode: "continue"; events?: AgentLoopEvent<E>[] }
+  >;
+
+  /**
+   * guard retry 回调。kind=deviation 用于 hasFullText && !hasTools（chat_reply 偏离
+   * guard），kind=empty_response 用于 !hasFullText && !hasTools（空响应 guard）。
+   * 返 null → 不 retry，走对应 terminal 路径；返 Message → push history + continue。
+   */
   onGuardRetry?: (
     kind: "deviation" | "empty_response",
     ctx: { count: number; max: number; iter: number; fullText: string },
   ) => Message | null;
+
   onPartialRescue?: (fullText: string) => Promise<{ rescued: boolean; label?: string }>;
 
   telemetry?: TelemetrySink;
@@ -121,7 +148,8 @@ export async function* runAgentLoop<E>(
   const internalHistory: Message[] = [];
   let fullText = "";
   let reasoningContent = "";
-  let guardCount = 0;
+  let emptyGuardCount = 0;
+  let deviationGuardCount = 0;
 
   try {
     for (let iter = 0; iter < config.maxIter; iter++) {
@@ -137,6 +165,8 @@ export async function* runAgentLoop<E>(
       fullText = "";
       reasoningContent = "";
       let finishReason: string | null = null;
+      let inputTokens = 0;
+      let outputTokens: number | null = null;
 
       const messages: Message[] = [...startMessages, ...internalHistory];
 
@@ -153,8 +183,10 @@ export async function* runAgentLoop<E>(
 
         if (chunk.delta) {
           fullText += chunk.delta;
-          yield { type: "token", data: chunk.delta };
-          config.onTokenChunk?.(chunk.delta, { iter });
+          const shouldYield = config.onTokenChunk?.(chunk.delta, { iter });
+          if (shouldYield !== false) {
+            yield { type: "token", data: chunk.delta };
+          }
         }
 
         if (chunk.reasoning_delta) {
@@ -174,6 +206,8 @@ export async function* runAgentLoop<E>(
         }
 
         if (chunk.finish_reason !== null) finishReason = chunk.finish_reason;
+        if (chunk.input_tokens !== null) inputTokens = chunk.input_tokens;
+        if (chunk.output_tokens !== null) outputTokens = chunk.output_tokens;
       }
 
       // --- post-stream guard ---
@@ -183,16 +217,16 @@ export async function* runAgentLoop<E>(
 
       // EMPTY_RESPONSE guard
       if (!hasFullText && !hasTools) {
-        if (config.onGuardRetry && guardCount < maxGuardRetries) {
+        if (config.onGuardRetry && emptyGuardCount < maxGuardRetries) {
           const hint = config.onGuardRetry("empty_response", {
-            count: guardCount,
+            count: emptyGuardCount,
             max: maxGuardRetries,
             iter,
             fullText,
           });
           if (hint) {
             internalHistory.push(hint);
-            guardCount++;
+            emptyGuardCount++;
             continue;
           }
         }
@@ -206,6 +240,21 @@ export async function* runAgentLoop<E>(
         return;
       }
 
+      // Deviation guard（hasFullText && !hasTools）：业务侧可注入 hint 让 LLM 改用
+      // tool 路径（如 chat_reply），避免非续写意图时走 text path 产生误导草稿。
+      if (hasFullText && !hasTools && config.onGuardRetry && deviationGuardCount < maxGuardRetries) {
+        const hint = config.onGuardRetry("deviation", {
+          count: deviationGuardCount,
+          max: maxGuardRetries,
+          iter,
+          fullText,
+        });
+        if (hint) {
+          internalHistory.push(hint);
+          deviationGuardCount++;
+          continue;
+        }
+      }
       // --- build iter context ---
       const toolCalls = finalizeToolCalls(toolBuffers);
       const ctx: IterContext = {
@@ -218,15 +267,28 @@ export async function* runAgentLoop<E>(
         hasTools,
         forceToolOnly,
         internalHistory,
+        inputTokens,
+        outputTokens,
       };
 
       // --- route ---
       if (forceToolOnly) {
+        if (hasFullText) {
+          config.telemetry?.emit({
+            kind: "force_tool_only_with_text",
+            agentName: config.agentName,
+            fullTextLen: fullText.length,
+          });
+        }
         const result = await config.onForceToolPath(toolCalls, ctx);
-        if (result === "continue") {
+        // yield optional events first (valid for both "continue" and "terminal" modes)
+        if (result.events) {
+          for (const ev of result.events) yield ev;
+        }
+        if (result.mode === "continue") {
           continue;
         }
-        for (const ev of result) yield ev;
+        // mode === "terminal"
         return;
       }
 
