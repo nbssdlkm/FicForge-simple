@@ -2,15 +2,26 @@
 
 > ⚠️ **FORK NOTE**：这是从主仓库 `D:\fanfic-system` fork 出来的简版（FicForge Lite）。
 > - **这个仓库的目的**：作为主 app 未来交互模式（ChatGPT 式对话面板 + 全塞 prompt）的设计原型，验证好后迁回主 app。同时填补 ChatGPT app 闪退期的写作工具空缺。
-> - **下次开新会话第一件事**：**真机验证 V1-V5（按 plan §"Manual verification" 5 场景）**。9 commits 已落地，agent_loop API v1 已立 ready-for-future-agents，5 层 harness 完成（L1 tool_args_repair / L2 tool_stream_buffer / L3 agent_loop / L4 model_capabilities / L5 agent_telemetry），dispatch 已切到 runAgentLoop。验证重点（按优先级）：
-> - **(V1) 简单 chat**：chat_reply terminal 路径正常（问"今天天气" → 收到 chat_reply 回复）
-> - **(V2) mutating 单工具确认**：改 Alice 发色 → 看到 ToolCallCard → 点确认 → 实际看 `characters/Alice.md` 文件 mtime 更新 + 内容改了
-> - **(V3) args repair 真触发**：观察 console `[telemetry] tool_input_repaired` 事件（如 LLM 给 modify_character_file 参数格式有误 → Layer 1 修复）
-> - **(V4) read-only auto fetch**：问"看第 1 章" → LLM 自动调 show_chapter → engine 自动 fetch → 回复含章节内容
-> - **(V5) partial rescue**：模拟断网（断 wifi 或 kill request） → 已 stream 的文本落盘为 partial draft，error toast 含 `partial_draft_label`
+> - **下次开新会话第一件事**：**真机 V1-V5 全回归**（V1 修复要验，V2-V5 不能引入回归）。13 commits 已落地（5 层 harness + dispatch 切到 runAgentLoop + V2 schema fix + V1 流式卡顿修复），agent_loop API v1 已立 ready-for-future-agents (M8/M9 启动直接 import)。
 >
-> 通过后才能合并 main。如发现回归立即 revert 对应 commit。**已落地 commits**：
-> `1019e67` (L3 API v1 扩展) → `a8d22a4` (Review A P1 + B P0) → `fe32be5` (L3 agent_loop 骨架) → `e034e44` (L5 telemetry) → `351f796` (L1 接入 dispatch) → `c466d7e` (L4 capabilities + BUG 3.1) → `2c547d4` (L2 stream buffer) → `0ef4d78` (L1 tool args repair) → 本轮 dispatch 重写（切 runAgentLoop，待 CC 整合 commit）。
+> **真机 V1-V5 现状（2026-05-05 真机过 + 2026-05-06 V1 修复）**：
+> - **(V1) 简单 chat ✅→ c37c151 流式卡顿修复待真机重测** — chat_reply 流式 PASS。**流式 UI 卡顿（屏幕上下卡 / 向上滑被拉回底部）已修**：4 类修复（isPinnedRef 检测距底部 < 50px 才贴底 / programmaticUntilRef timestamp 100ms 窗口防程序 scroll 误判用户 / rAF 调度 setMessages 60fps 节流 / 7 个 message 子组件 React.memo）+ 2 个 review-driven P0（isPinnedRef 跨 AU reset / programmaticRef "no event" race）。**待重测**：长 chat_reply 流式期向上滑应不被拉回；切 AU 后新 AU 应自动滚到底；流式中途取消断网 buffer 完整落地不丢字
+> - **(V2) mutating 单工具确认 ✅** — `d87162d` simple_tools_zod.ts 9 处 required string 改 `requiredString()` helper 含 `.refine(s => s.trim().length > 0)` 拒空字符串 args，真机重测全过。修因：LLM 给空字符串 args，旧 Zod `z.string()` 接受空字符串绕过 `validateToolArgs` 的 missing 判据，导致改设定时 ToolCallCard 弹空内容
+> - **(V3) telemetry 链路 ✅** — logcat 抓 8 条 `[telemetry] *` 事件（double_emit_with_mutating_tool / chat_reply_deviation_guard / force_tool_only_with_text）
+> - **(V4) read-only auto fetch ✅**
+> - **(V5) partial rescue ✅**
+>
+> **V1 真机重测全过 → 合并 main**。如再发现回归立即 revert 对应 commit。**已落地 commits**（feat/agent-harness-v1 main..HEAD，从新到旧）：
+> `c37c151` (V1 流式卡顿修复 isPinned + rAF + memo) → `d87162d` (V2 schema fix) → `6f37879` (CLAUDE.md FORK NOTE 上轮) → `1e791ae` (commit 8 dispatch 切到 runAgentLoop) → `1019e67` (L3 API v1 扩展) → `a8d22a4` (Review A P1 + B P0) → `fe32be5` (L3 agent_loop 骨架) → `e034e44` (L5 telemetry) → `351f796` (L1 接入 dispatch) → `c466d7e` (L4 capabilities + BUG 3.1) → `2c547d4` (L2 stream buffer) → `0ef4d78` (L1 tool args repair)。
+>
+> **V1 修复 P1 backlog**（cbc v4-pro 双盲审 + 针对性审找出，评估后未修，下次有空一起做）：
+> - `chat` 对象 ref 流式期不稳 → WritingDraftCard / ToolCallCard memo defeated。useSimpleChat return 用 useMemo wrap 或拆 state/actions。**修法 churn 大 + 流式期主体 AssistantMessage memo 仍有效，影响有限**
+> - rAF buffer 无 size guard：tab 后台 rAF throttle 时 buffer 无限增长（30KB+ 章节内存压力）
+> - rAF callback unmount race 缺 mountedRef guard（cancelAnimationFrame cover 99%，1% 边界）
+> - SimpleChatHistory 50px isPinned 阈值在 mobile 大字号下偏小（用户离底部 1.5 行就被算"贴底"）
+> - messages.memo.test.tsx 仅测 1 个组件（其它 6 个 pattern 一致风险低）
+>
+> **dirty file 提醒**：`src-ui/scripts/android-install-remote.mjs` working tree 有 hardcoded IP 改动（搬家后 minipc 192.168.1.101 → 192.168.5.6），是机器特定不应 commit。`~/.android-build.machine.json` 已同步。重构为读 machine config 是 D-0046 P3 backlog。
 > 决策记录：[D-0046](docs/internal/decisions/D-0046-agent-harness-v1.md) (agent harness v1) / [D-0044](docs/internal/decisions/D-0044-simple-tool-executor-hook.md) (executor hook)。
 > - **跟主仓库的关系**：独立 git（`origin` 已 remove），独立 Capacitor APK（appId `com.ficforge.simple`）。主仓库的 PRD/decisions 仍然是 reference（CLAUDE.md 下文保留主仓库内容）。
 > - **简版独有约束**：feature flag 名 `SIMPLE_FEATURES`（在 `src-engine/config/simple_features.ts`），新组件命名 `Simple` 前缀（在 `src-ui/src/ui/simple/`），简版数据走 `~/.codebuddy/models.json` + appId 独立 dataDir。
