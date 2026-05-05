@@ -62,3 +62,9 @@ test_out*.txt
 release/
 src-ui/android/
 .tmp-briefs/
+
+# === cbc / WorkBuddy CLI 工作产物 ===
+# 派 v4-pro 干活 / review 时的 task brief (.cbc-task-*-prompt.txt) 和
+# stdout 接管文件 (.cbc-task-*-output.txt / .cbc-review-*-output.txt)。
+# 本地工作产物，不入仓。
+.cbc-*
