@@ -434,6 +434,17 @@ function handleError(statusCode: number, bodyText: string): never {
     // "tool result not found" 等正常 agent loop 协议错。改为要求 "tool" 必须配上
     // 显著词（calling / support / unsupported / not allowed），其它含 tool 关键词
     // 的错误回落到默认分支显示原始 detail 让用户能看到真错。
+    // BUG 3.1 错误码拆分（2026-05-05）：forced tool_choice 不支持 ≠ tool calling 不支持。
+    // 前者是模型支持 function calling 但不允许指定非 "auto" 的 tool_choice（如
+    // deepseek-reasoner commit 7dc151b 真机确证）。拆分后 dispatch 可 catch
+    // forced_tool_choice_unsupported 自动降级到 "auto"，不让用户看到错误。
+    // 决策依据：D-0046 "拆分让 dispatch 能 catch forced_tool_choice_unsupported
+    // 自动降级到 'auto'"。
+    const forcedToolChoicePhrases = [
+      "tool choice",
+      "tool_choice",
+      "this tool_choice",
+    ];
     const toolUnsupportedPhrases = [
       "tool calling",
       "tool_calling",
@@ -443,13 +454,13 @@ function handleError(statusCode: number, bodyText: string): never {
       "tools not supported",
       "function calling not supported",
       "function calls are not supported",
-      "tool choice",
-      "tool_choice",                  // deepseek-reasoner 实际报这个 (2026-05-04)
-      "this tool_choice",             // "deepseek-reasoner does not support this tool_choice"
       "function_call is not supported",
       "does not support function",
       "model does not support tool",
     ];
+    if (forcedToolChoicePhrases.some((p) => lower.includes(p))) {
+      throw new LLMError("forced_tool_choice_unsupported", "当前模型不支持指定 tool_choice，请用 auto 模式", ["retry"], 400);
+    }
     if (toolUnsupportedPhrases.some((p) => lower.includes(p))) {
       throw new LLMError("tools_unsupported", "当前模型不支持 tool calling", ["retry"], 400);
     }

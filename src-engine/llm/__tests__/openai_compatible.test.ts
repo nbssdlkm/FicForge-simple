@@ -202,3 +202,67 @@ describe("OpenAICompatibleProvider.generate (T7-5: cancellable retry)", () => {
     expect(addAbortCalls).toBeGreaterThan(0); // 至少加过一次，确认走过了 attachAbort 路径
   });
 });
+
+describe("OpenAICompatibleProvider 错误处理 (BUG 3.1 错误码拆分)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("tool_choice 错误关键词触发 forced_tool_choice_unsupported", async () => {
+    const errorBody = JSON.stringify({
+      error: { message: "deepseek-reasoner does not support this tool_choice" },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(errorBody, {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+
+    const provider = new OpenAICompatibleProvider(
+      "https://example.com",
+      "key",
+      "deepseek-reasoner",
+    );
+    await expect(
+      provider.generate({
+        messages: [{ role: "user", content: "hello" }],
+        max_tokens: 32,
+        temperature: 1,
+        top_p: 1,
+      }),
+    ).rejects.toMatchObject({ error_code: "forced_tool_choice_unsupported" });
+  });
+
+  it("tools not supported 错误关键词触发 tools_unsupported（回归保护）", async () => {
+    const errorBody = JSON.stringify({
+      error: { message: "tools are not supported" },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(errorBody, {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+
+    const provider = new OpenAICompatibleProvider(
+      "https://example.com",
+      "key",
+      "model",
+    );
+    await expect(
+      provider.generate({
+        messages: [{ role: "user", content: "hello" }],
+        max_tokens: 32,
+        temperature: 1,
+        top_p: 1,
+      }),
+    ).rejects.toMatchObject({ error_code: "tools_unsupported" });
+  });
+});
