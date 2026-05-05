@@ -36,6 +36,8 @@ import { now_utc, joinPath } from "../repositories/implementations/file_utils.js
 import { get_tools_for_mode } from "../domain/settings_tools.js";
 import { SIMPLE_AGENT_MAX_ITER } from "../config/simple_features.js";
 import { type ToolBuffer, applyToolDelta, finalizeToolCalls, extractPartialJsonStringField } from "./tool_stream_buffer.js";
+import { repairAndValidateToolArgs, type RepairTrace } from "./tool_args_repair.js";
+import { SIMPLE_TOOL_SCHEMAS, SIMPLE_TOOL_PATH_FIELDS } from "../domain/simple_tools_zod.js";
 
 // ---------------------------------------------------------------------------
 // 常量 — UI 端 switch case 引用，避免字符串散落
@@ -172,46 +174,50 @@ function looksLikeWritingIntent(userInput: string): boolean {
 }
 
 /**
- * 解析 LLM 累积出来的 stringified args（OpenAI 协议要求 args 是 JSON 字符串）。
- * 失败 → 空对象（让 validateToolArgs 走 missing fields 路径让 LLM 重试）。
- */
-function parseToolArgs(rawArgs: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(rawArgs || "{}");
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    /* fall through */
-  }
-  return {};
-}
-
-/**
- * 校验 mutating tool args 是否含全部必填字段。args 不全时 dispatch 会注 error
- * tool_result 让 LLM 重试，不让用户面对"按确认就报错"的死锁（commit 6beb720 真机
- * 复现的 deepseek-v4-pro tool-calling args=`{}` bug）。
+ * 通过 Layer 1 (tool_args_repair) 校验 + 修复 LLM 给的 tool args。
  *
- * tools 数组从 get_tools_for_mode("simple") 拿，schema.required 是 source of truth。
- * 若工具名在 schema 找不到（理论上不会，LLM 不应调没声明的 tool）→ valid=true 跳过。
+ * 整合 commit 6beb720 引入的"args=`{}` 触发 retry hint"路径 + Awais (CommandCode)
+ * 帖子的 4 类形状修复 + Markdown 链接拆解（路径字段污染）。返：
+ *   - args:      修复后参数（success=true 时）或空对象（fail 时走 retry 路径）
+ *   - retryHint: fail 时给 LLM 的可读提示（已加"注意："前缀避免 TUI 标红 / 模型把
+ *                它当 fatal 中断推理）
+ *   - success:   schema 最终校验通过与否
+ *   - repairs:   trace 数组，留 telemetry hook（commit 6 接 Layer 5 后逐条 emit
+ *                tool_input_repaired:{toolName}:{kind}）
+ *
+ * 未知 tool name（理论上 LLM 不调无声明的 tool）→ 退化到 JSON.parse 兜底 + 通用
+ * retry hint，让 LLM 改选其它 tool。
  */
-function validateToolArgs(
-  toolName: string,
-  args: Record<string, unknown>,
-  toolDefs: ToolDefinition[],
-): { valid: boolean; missingFields: string[] } {
-  const def = toolDefs.find((t) => t.function.name === toolName);
-  if (!def) return { valid: true, missingFields: [] };
-  const params = def.function.parameters as { required?: string[] } | undefined;
-  const required = Array.isArray(params?.required) ? params.required : [];
-  const missing = required.filter((field) => {
-    const v = args[field];
-    if (v === undefined || v === null) return true;
-    if (typeof v === "string" && v.trim() === "") return true;
-    if (Array.isArray(v) && v.length === 0) return true;
-    return false;
-  });
-  return { valid: missing.length === 0, missingFields: missing };
+function repairToolArgs(toolName: string, rawArgs: string): {
+  args: Record<string, unknown>;
+  retryHint?: string;
+  success: boolean;
+  repairs: RepairTrace[];
+} {
+  const schema = SIMPLE_TOOL_SCHEMAS[toolName];
+  const pathFields = SIMPLE_TOOL_PATH_FIELDS[toolName];
+  if (!schema) {
+    let parsed: Record<string, unknown> = {};
+    try {
+      const obj = JSON.parse(rawArgs || "{}");
+      if (obj && typeof obj === "object" && !Array.isArray(obj)) parsed = obj;
+    } catch {
+      /* fall through */
+    }
+    return {
+      args: parsed,
+      success: false,
+      repairs: [],
+      retryHint: `注意：工具 ${toolName} 没有声明的 schema，请检查工具名是否正确。`,
+    };
+  }
+  const result = repairAndValidateToolArgs(toolName, rawArgs, schema, { pathFields });
+  return {
+    args: result.success ? (result.data as Record<string, unknown>) : {},
+    success: result.success,
+    repairs: result.repairs,
+    retryHint: result.retryHint,
+  };
 }
 
 /**
@@ -581,7 +587,7 @@ export async function* dispatch_simple_chat(
               throw new DOMException("aborted", "AbortError");
             }
             yield { type: "tool_call", data: c };
-            const args = parseToolArgs(c.function.arguments);
+            const { args } = repairToolArgs(c.function.name, c.function.arguments);
             const result = await executeReadTool(c.function.name, args, { au_id, chapter_repo, adapter });
             if (signal?.aborted) {
               throw new DOMException("aborted", "AbortError");
@@ -630,7 +636,7 @@ export async function* dispatch_simple_chat(
               throw new DOMException("aborted", "AbortError");
             }
             yield { type: "tool_call", data: c };
-            const args = parseToolArgs(c.function.arguments);
+            const { args } = repairToolArgs(c.function.name, c.function.arguments);
             const result = await executeReadTool(c.function.name, args, { au_id, chapter_repo, adapter });
             if (signal?.aborted) {
               throw new DOMException("aborted", "AbortError");
@@ -655,12 +661,17 @@ export async function* dispatch_simple_chat(
 
         // 包含 mutating tool（或不识别的 tool）—— validate args，缺字段则 inject
         // error tool_result 让 LLM retry；args 都齐则 emit ToolCallCard + break PENDING。
-        const validations = calls.map((c) => ({
-          call: c,
-          isMutating: isMutatingTool(c.function.name),
-          parsedArgs: parseToolArgs(c.function.arguments),
-          ...validateToolArgs(c.function.name, parseToolArgs(c.function.arguments), tools),
-        }));
+        const validations = calls.map((c) => {
+          const repaired = repairToolArgs(c.function.name, c.function.arguments);
+          return {
+            call: c,
+            isMutating: isMutatingTool(c.function.name),
+            parsedArgs: repaired.args,
+            valid: repaired.success,
+            retryHint: repaired.retryHint,
+            repairs: repaired.repairs,
+          };
+        });
         const hasInvalidArgs = validations.some((v) => v.isMutating && !v.valid);
 
         if (hasInvalidArgs) {
@@ -675,8 +686,10 @@ export async function* dispatch_simple_chat(
             const c = v.call;
             // valid 兄弟 tool 收到 BATCH_RETRY 时附原始 args，让 LLM 直接拷贝原 call
             // 而非依赖记忆重新生成（v4-pro C3 review P1-7：DeepSeek 重试不可靠）。
+            // 失败 tool 的 errContent 走 Layer 1 retryHint（已含 "注意：" 前缀 +
+            // 字段名 + 模型可读描述），替代旧 hardcode "TOOL_ARGS_INVALID:"。
             const errContent = !v.valid
-              ? `TOOL_ARGS_INVALID: missing required fields: [${v.missingFields.join(", ")}]. Re-call with all required args filled.`
+              ? (v.retryHint ?? `注意：工具 ${c.function.name} 参数无效，请重试。`)
               : `TOOL_BATCH_RETRY: a sibling tool call had invalid args; please reissue this call next round if still needed. Original call: ${c.function.name}(${c.function.arguments || "{}"})`;
             yield {
               type: "tool_result",
@@ -685,7 +698,7 @@ export async function* dispatch_simple_chat(
                 tool_name: c.function.name,
                 content: errContent,
                 error_message: !v.valid
-                  ? `${c.function.name} 参数不全：缺 [${v.missingFields.join(", ")}]，已让 AI 重试`
+                  ? `${c.function.name} 参数无效，已让 AI 重试`
                   : undefined,
               },
             };

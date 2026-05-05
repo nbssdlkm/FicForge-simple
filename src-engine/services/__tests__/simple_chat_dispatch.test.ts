@@ -600,10 +600,12 @@ describe("dispatch_simple_chat", () => {
     expect(trEvents).toHaveLength(1);
     if (trEvents[0].type === "tool_result") {
       expect(trEvents[0].data.tool_call_id).toBe("tc_bad");
-      expect(trEvents[0].data.content).toContain("TOOL_ARGS_INVALID");
+      // commit 接 Layer 1 后：retryHint 替代旧 hardcode "TOOL_ARGS_INVALID:"，
+      // 保留"注意："前缀（避免 TUI 标红 + 模型把它当 fatal 中断推理）+ 字段名。
+      expect(trEvents[0].data.content).toContain("注意：");
       expect(trEvents[0].data.content).toContain("name");
       expect(trEvents[0].data.content).toContain("content");
-      expect(trEvents[0].data.error_message).toContain("参数不全");
+      expect(trEvents[0].data.error_message).toContain("参数无效");
     }
 
     expect(events.filter((e) => e.type === "done_tools")).toHaveLength(1);
@@ -776,11 +778,12 @@ describe("dispatch_simple_chat", () => {
       expect(validResult.data.content).toContain("Alice");
     }
 
-    // invalid tc_invalid 收 ARGS_INVALID + missing fields list
+    // invalid tc_invalid 收 retryHint（含字段名 filename / new_content）
+    // commit 接 Layer 1 后：retryHint 替代旧 hardcode "TOOL_ARGS_INVALID:"
     const invalidResult = trEvents.find((e) => e.type === "tool_result" && e.data.tool_call_id === "tc_invalid");
     expect(invalidResult).toBeDefined();
     if (invalidResult && invalidResult.type === "tool_result") {
-      expect(invalidResult.data.content).toContain("TOOL_ARGS_INVALID");
+      expect(invalidResult.data.content).toContain("注意：");
       expect(invalidResult.data.content).toContain("filename");
       expect(invalidResult.data.content).toContain("new_content");
     }
