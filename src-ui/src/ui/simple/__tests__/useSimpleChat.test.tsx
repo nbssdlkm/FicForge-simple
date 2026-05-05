@@ -45,6 +45,9 @@ describe("useSimpleChat", () => {
     act(() => {
       result.current.appendDraftChunk(id, "Hello ");
       result.current.appendDraftChunk(id, "world");
+      // chunks 走 rAF buffer 不立即落地；终态前必须 flush（caller 在 onDoneText
+      // 等终态 callback 调）。jsdom 不自动 fire rAF，必须显式 flush。
+      result.current.flushStreamingChunks();
       result.current.setDraftStatus(id, "pending");
     });
     let draft = result.current.messages.find((m) => m.id === id);
@@ -222,6 +225,106 @@ describe("useSimpleChat", () => {
       result.current.clearMessages();
     });
     expect(result.current.messages).toHaveLength(0);
+  });
+
+  it("appendDraftChunk: chunks 进 rAF buffer，flush 前 message.content 不变", () => {
+    const { result } = renderHook(() => useSimpleChat("au_a"));
+    let id = "";
+    act(() => {
+      id = result.current.appendDraftMessage({ chapterNum: 1 });
+    });
+    act(() => {
+      result.current.appendDraftChunk(id, "abc");
+      result.current.appendDraftChunk(id, "def");
+    });
+    // rAF 没跑（jsdom 默认不 fire），content 还是空
+    let draft = result.current.messages.find((m) => m.id === id);
+    expect(draft?.kind === "writing-draft" && draft.content).toBe("");
+
+    act(() => {
+      result.current.flushStreamingChunks();
+    });
+    draft = result.current.messages.find((m) => m.id === id);
+    expect(draft?.kind === "writing-draft" && draft.content).toBe("abcdef");
+  });
+
+  it("appendAssistantChunk: 同样走 rAF buffer，flush 后批量生效", () => {
+    const { result } = renderHook(() => useSimpleChat("au_a"));
+    let id = "";
+    act(() => {
+      id = result.current.appendAssistantMessage("");
+    });
+    act(() => {
+      result.current.appendAssistantChunk(id, "你好");
+      result.current.appendAssistantChunk(id, "世界");
+    });
+    let msg = result.current.messages.find((m) => m.id === id);
+    expect(msg?.kind === "assistant" && msg.content).toBe("");
+
+    act(() => {
+      result.current.flushStreamingChunks();
+    });
+    msg = result.current.messages.find((m) => m.id === id);
+    expect(msg?.kind === "assistant" && msg.content).toBe("你好世界");
+  });
+
+  it("flushStreamingChunks 在 buffer 空时是 noop", () => {
+    const { result } = renderHook(() => useSimpleChat("au_a"));
+    act(() => {
+      result.current.appendUserMessage("hi");
+    });
+    const before = result.current.messages;
+    act(() => {
+      result.current.flushStreamingChunks();
+    });
+    // 引用不变（setMessages 没被调）
+    expect(result.current.messages).toBe(before);
+  });
+
+  it("AU 切换 cleanup buffer：旧 AU 缓冲 chunk 不漏到新 AU", () => {
+    const { result, rerender } = renderHook(({ au }) => useSimpleChat(au), {
+      initialProps: { au: "au_a" },
+    });
+    let oldId = "";
+    act(() => {
+      oldId = result.current.appendDraftMessage({ chapterNum: 1 });
+    });
+    act(() => {
+      result.current.appendDraftChunk(oldId, "old AU 残留 chunk");
+      // 故意不 flush，让 chunk 留在 buffer
+    });
+
+    rerender({ au: "au_b" });
+    // AU 切换 → useEffect cleanup 跑 → buffer clear + cancelAnimationFrame
+
+    let newId = "";
+    act(() => {
+      newId = result.current.appendDraftMessage({ chapterNum: 1 });
+    });
+    act(() => {
+      // 新 AU flush —— 旧 AU 的 chunk 不应该 leak 进来
+      result.current.flushStreamingChunks();
+    });
+    const newDraft = result.current.messages.find((m) => m.id === newId);
+    expect(newDraft?.kind === "writing-draft" && newDraft.content).toBe("");
+  });
+
+  it("flushStreamingChunks 在 rAF schedule 后立即调：不 double flush（同一 chunk 不被 append 两次）", () => {
+    const { result } = renderHook(() => useSimpleChat("au_a"));
+    let id = "";
+    act(() => {
+      id = result.current.appendDraftMessage({ chapterNum: 1 });
+    });
+    act(() => {
+      result.current.appendDraftChunk(id, "abc");
+      // rAF 已 schedule 但 jsdom 默认不 fire；同步 flush 一次
+      result.current.flushStreamingChunks();
+      // 立即再 flush —— buffer 已清，应早返 noop（即使 rAF 后续被 fire 也 noop）
+      result.current.flushStreamingChunks();
+    });
+    const draft = result.current.messages.find((m) => m.id === id);
+    // content 必须是 "abc" 不是 "abcabc"
+    expect(draft?.kind === "writing-draft" && draft.content).toBe("abc");
   });
 
   it("removeMessage: 删除指定 id 的 message", () => {

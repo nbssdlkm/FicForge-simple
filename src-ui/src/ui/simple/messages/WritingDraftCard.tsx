@@ -1,7 +1,7 @@
 // Copyright (c) 2026 FicForge Contributors
 // Licensed under the GNU Affero General Public License v3.0.
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { AlertCircle, Check, ChevronDown, ChevronUp, Clock, RotateCcw, Sparkles, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { SimpleWritingDraftMessage } from '../types';
@@ -71,7 +71,7 @@ function StatusBadge({ message, t }: { message: SimpleWritingDraftMessage; t: Re
   );
 }
 
-export function WritingDraftCard({
+function WritingDraftCardImpl({
   message,
   isStreaming,
   onAccept,
@@ -176,3 +176,5 @@ export function WritingDraftCard({
     </Card>
   );
 }
+
+export const WritingDraftCard = memo(WritingDraftCardImpl);

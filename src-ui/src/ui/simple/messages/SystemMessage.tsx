@@ -1,6 +1,7 @@
 // Copyright (c) 2026 FicForge Contributors
 // Licensed under the GNU Affero General Public License v3.0.
 
+import { memo } from "react";
 import { AlertCircle, AlertTriangle, Info, type LucideIcon } from "lucide-react";
 import type { SimpleSystemMessage } from "../types";
 
@@ -20,7 +21,7 @@ const TONE_ICONS: Record<SimpleSystemMessage["tone"], LucideIcon> = {
   error: AlertCircle,
 };
 
-export function SystemMessage({ message }: SystemMessageProps) {
+export const SystemMessage = memo(function SystemMessage({ message }: SystemMessageProps) {
   const Icon = TONE_ICONS[message.tone];
   return (
     <div className="flex justify-center">
@@ -32,4 +33,4 @@ export function SystemMessage({ message }: SystemMessageProps) {
       </div>
     </div>
   );
-}
+});

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 FicForge Contributors
 // Licensed under the GNU Affero General Public License v3.0.
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { AlertCircle, Check, ChevronDown, ChevronUp, Clock, RotateCcw, Wrench, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { SimpleToolCallMessage } from "../types";
@@ -37,7 +37,7 @@ function statusVisual(status: SimpleToolCallMessage["status"]): StatusVisual {
   }
 }
 
-export function ToolCallCard({
+function ToolCallCardImpl({
   message,
   globalBusy,
   onConfirm,
@@ -143,3 +143,5 @@ export function ToolCallCard({
     </Card>
   );
 }
+
+export const ToolCallCard = memo(ToolCallCardImpl);

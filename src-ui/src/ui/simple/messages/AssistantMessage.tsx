@@ -1,6 +1,7 @@
 // Copyright (c) 2026 FicForge Contributors
 // Licensed under the GNU Affero General Public License v3.0.
 
+import { memo } from "react";
 import { Bot } from "lucide-react";
 import { useTranslation } from "../../../i18n/useAppTranslation";
 import type { SimpleAssistantMessage } from "../types";
@@ -9,7 +10,7 @@ interface AssistantMessageProps {
   message: SimpleAssistantMessage;
 }
 
-export function AssistantMessage({ message }: AssistantMessageProps) {
+export const AssistantMessage = memo(function AssistantMessage({ message }: AssistantMessageProps) {
   const { t } = useTranslation();
   return (
     <div className="flex justify-start">
@@ -27,4 +28,4 @@ export function AssistantMessage({ message }: AssistantMessageProps) {
       </div>
     </div>
   );
-}
+});

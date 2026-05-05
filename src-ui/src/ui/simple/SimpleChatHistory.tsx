@@ -1,7 +1,7 @@
 // Copyright (c) 2026 FicForge Contributors
 // Licensed under the GNU Affero General Public License v3.0.
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { LucideIcon } from "lucide-react";
 import { BookOpen, FileText, Info, Pencil, PenSquare } from "lucide-react";
 import { useTranslation } from "../../i18n/useAppTranslation";
@@ -64,28 +64,59 @@ export function SimpleChatHistory({
 }: SimpleChatHistoryProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastSignatureRef = useRef("");
+  // 用户是否"贴底"：true 时新内容自动滚到底；false 表示用户已向上翻看历史，
+  // 流式新 chunk 不强行拉回底部（解决 V1 真机：流式期间向上滑想看历史被 smooth
+  // scroll 抢回底部 → 屏幕"上下卡"）。初始 true（首次进入或 AU 切换默认贴底）。
+  const isPinnedRef = useRef(true);
+  // 程序触发 scroll 的"静默窗口"末时刻 (performance.now())。窗口内的 onScroll
+  // 视为程序触发不更新 isPinned。用 timestamp 替代 boolean flag 防两类 race（V1
+  // Review V1-A P0-2）：(a) scrollTop 赋值在已贴底时浏览器**不发 scroll event**
+  // → boolean flag 永远停 true → 后续用户真滚动被吞；(b) 浏览器异步多发 scroll
+  // event → boolean flag 只 swallow 第一次 → 后续被错认为用户滚动。100ms 窗口
+  // 远大于浏览器 scroll event 同帧 latency 但远小于人手指反应（200ms+）。
+  const programmaticUntilRef = useRef(0);
+  const PROGRAMMATIC_WINDOW_MS = 100;
+
+  const handleScroll = useCallback(() => {
+    if (performance.now() < programmaticUntilRef.current) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    isPinnedRef.current = dist < 50;
+  }, []);
+
+  // AU 切换 reset：滚动状态绑组件实例（refs 跨 AU 不会自动 reset），新 AU 默认
+  // 贴底让首次 chat history load 完成自动滚到底（Review V1-A/B 共识 P0-1：
+  // AU A 滑到上面后切 AU B，新 AU 加载完不 auto-scroll → broken）。
+  useEffect(() => {
+    isPinnedRef.current = true;
+    lastSignatureRef.current = "";
+    programmaticUntilRef.current = 0;
+  }, [auPath]);
 
   // 流式期 / 新消息进入时滚到底；用户手动滚到上方时不强行回拉。
-  // 简版策略：每次 messages 末尾的 id+content 长度变化（或 thinking 切换）就 scrollTo bottom。
+  // 策略：last message 的 id+content 长度变化（或 thinking 切换）作为 signature；
+  // signature 变 + 用户仍贴底 → instant scrollTop 赋值（不用 smooth animation
+  // 避免跟用户手势抢同一 scrollTop）。
   useEffect(() => {
     const last = messages[messages.length - 1];
     const signature = last
       ? `${last.id}:${"content" in last ? last.content.length : 0}:${thinkingActive ? "T" : ""}`
       : `EMPTY:${thinkingActive ? "T" : ""}`;
-    if (signature !== lastSignatureRef.current) {
-      lastSignatureRef.current = signature;
-      const el = scrollRef.current;
-      if (el) {
-        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-      }
-    }
+    if (signature === lastSignatureRef.current) return;
+    lastSignatureRef.current = signature;
+    if (!isPinnedRef.current) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    programmaticUntilRef.current = performance.now() + PROGRAMMATIC_WINDOW_MS;
+    el.scrollTop = el.scrollHeight;
   }, [messages, thinkingActive]);
 
   const { t } = useTranslation();
 
   if (messages.length === 0) {
     return (
-      <div ref={scrollRef} className="flex h-full items-center justify-center overflow-y-auto px-4 py-12">
+      <div ref={scrollRef} onScroll={handleScroll} className="flex h-full items-center justify-center overflow-y-auto px-4 py-12">
         <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-8 text-center">
           <div className="flex flex-col items-center gap-3">
             <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-gold-bright">
@@ -126,7 +157,7 @@ export function SimpleChatHistory({
   }
 
   return (
-    <div ref={scrollRef} className="h-full overflow-y-auto px-4 py-4">
+    <div ref={scrollRef} onScroll={handleScroll} className="h-full overflow-y-auto px-4 py-4">
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
         {messages.map((message) => {
           switch (message.kind) {

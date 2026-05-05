@@ -44,7 +44,12 @@ export interface UseSimpleChatResult {
    * toolCalls 仅在 agent loop 调 read-only tool 时填（content 可为空字符串）。
    * 闲聊路径只传 content，保持旧 caller 不需要改动。 */
   appendAssistantMessage: (content: string, toolCalls?: SimpleAssistantToolCall[]) => string;
-  /** 流式增量追加到 assistant 消息 content（chat_reply 流式路径）。 */
+  /** 流式增量追加到 assistant 消息 content（chat_reply 流式路径）。
+   * 实现内部用 ref buffer + requestAnimationFrame 节流（V1 真机：原版每 chunk
+   * 一次 setMessages 让 SimpleChatHistory 整列重 reconcile + smooth scroll
+   * 跟用户手势抢 scrollTop → 流式期屏幕"上下卡"）。chunks 累积到 buffer，
+   * rAF 回调时批量 flush（一次 setMessages 应用所有 pending chunks）。
+   * 调用方在终态前必须调 flushStreamingChunks 保证 buffer 落地。 */
   appendAssistantChunk: (id: string, chunk: string) => void;
   /** 添加 agent loop 自动 fetch 的工具结果消息，喂回下一轮 LLM。返回 message id。 */
   appendToolResultMessage: (init: {
@@ -55,8 +60,13 @@ export interface UseSimpleChatResult {
   }) => string;
   /** 添加写作草稿消息，初始 status='streaming'。返回 message id。 */
   appendDraftMessage: (init: { chapterNum: number; draftLabel?: string }) => string;
-  /** streaming 期增量追加 chunk。 */
+  /** streaming 期增量追加 chunk。同 appendAssistantChunk，rAF 节流。 */
   appendDraftChunk: (id: string, chunk: string) => void;
+  /** 强制立即 flush 所有 pending streaming chunks 到 messages。
+   * 必须在终态 callback (onDoneText / onDoneTools / onError / onCancelled) 前
+   * 调用一次，确保 setDraftContent / setDraftStatus 等覆盖性写入前 buffer 已落地，
+   * 否则 rAF 还没跑就被新 setState 覆盖 → 末尾几个 chunks 丢失。 */
+  flushStreamingChunks: () => void;
   /** 用 finalText 替换 streaming 内容（用于 done 事件）。 */
   setDraftContent: (id: string, finalText: string) => void;
   /** 用引擎返回的真实 draft label 替换流式期占位的 "?"。 */
@@ -105,6 +115,11 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
   const loadTokenRef = useRef(0);
   /** 区分 save token 同样防 AU 切换后旧 save 串到新 AU。 */
   const auPathRef = useRef(auPath);
+  /** 流式 chunk 缓冲：messageId → 待 append 的累积 chunk 字符串。rAF 触发批量
+   * 应用到 messages，避免每 chunk 一次 setMessages 让 SimpleChatHistory 整列
+   * 重 reconcile（V1 真机卡顿根因之一）。 */
+  const pendingChunksRef = useRef<Map<string, string>>(new Map());
+  const rafIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -157,6 +172,51 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
     setMessages((prev) => [...prev, message]);
   }, []);
 
+  /** 把 pendingChunksRef 里所有缓冲 chunk 一次性应用到 messages。snapshot+clear
+   * 模式防止 rAF 跑期间新 chunk 进来漏掉（新 chunk 进 buffer，下次 rAF 再 flush）。 */
+  const flushChunks = useCallback(() => {
+    rafIdRef.current = null;
+    const pending = pendingChunksRef.current;
+    if (pending.size === 0) return;
+    const snapshot = new Map(pending);
+    pending.clear();
+    setMessages((prev) =>
+      prev.map((m) => {
+        const chunk = snapshot.get(m.id);
+        if (chunk === undefined) return m;
+        if (m.kind === "assistant") return { ...m, content: m.content + chunk };
+        if (m.kind === "writing-draft") return { ...m, content: m.content + chunk };
+        return m;
+      }),
+    );
+  }, []);
+
+  const scheduleFlush = useCallback(() => {
+    if (rafIdRef.current !== null) return;
+    rafIdRef.current = requestAnimationFrame(flushChunks);
+  }, [flushChunks]);
+
+  const flushStreamingChunks = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    flushChunks();
+  }, [flushChunks]);
+
+  // AU 切换 / unmount cleanup：cancel 挂着的 rAF 并清空 buffer，防止旧 AU 的
+  // 缓冲 chunks 在新 AU 错位 append 到 id 不存在的 message（map 会 noop 但 buffer
+  // 一直占内存）。
+  useEffect(() => {
+    return () => {
+      pendingChunksRef.current.clear();
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+  }, [auPath]);
+
   const updateMessage = useCallback(
     (id: string, updater: (prev: SimpleChatMessage) => SimpleChatMessage) => {
       setMessages((prev) =>
@@ -198,12 +258,11 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
 
   const appendAssistantChunk = useCallback(
     (id: string, chunk: string) => {
-      updateMessage(id, (prev) => {
-        if (prev.kind !== "assistant") return prev;
-        return { ...prev, content: prev.content + chunk };
-      });
+      const cur = pendingChunksRef.current.get(id) ?? "";
+      pendingChunksRef.current.set(id, cur + chunk);
+      scheduleFlush();
     },
-    [updateMessage],
+    [scheduleFlush],
   );
 
   const appendToolResultMessage = useCallback(
@@ -247,12 +306,11 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
 
   const appendDraftChunk = useCallback(
     (id: string, chunk: string) => {
-      updateMessage(id, (prev) => {
-        if (prev.kind !== "writing-draft") return prev;
-        return { ...prev, content: prev.content + chunk };
-      });
+      const cur = pendingChunksRef.current.get(id) ?? "";
+      pendingChunksRef.current.set(id, cur + chunk);
+      scheduleFlush();
     },
-    [updateMessage],
+    [scheduleFlush],
   );
 
   const setDraftContent = useCallback(
@@ -431,6 +489,7 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
     appendToolResultMessage,
     appendDraftMessage,
     appendDraftChunk,
+    flushStreamingChunks,
     setDraftContent,
     setDraftLabel,
     setDraftGeneratedWith,

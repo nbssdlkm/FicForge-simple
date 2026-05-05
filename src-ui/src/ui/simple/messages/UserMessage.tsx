@@ -1,6 +1,7 @@
 // Copyright (c) 2026 FicForge Contributors
 // Licensed under the GNU Affero General Public License v3.0.
 
+import { memo } from "react";
 import { useTranslation } from "../../../i18n/useAppTranslation";
 import type { SimpleUserMessage } from "../types";
 
@@ -8,7 +9,7 @@ interface UserMessageProps {
   message: SimpleUserMessage;
 }
 
-export function UserMessage({ message }: UserMessageProps) {
+export const UserMessage = memo(function UserMessage({ message }: UserMessageProps) {
   const { t } = useTranslation();
   return (
     <div className="flex justify-end">
@@ -25,4 +26,4 @@ export function UserMessage({ message }: UserMessageProps) {
       </div>
     </div>
   );
-}
+});

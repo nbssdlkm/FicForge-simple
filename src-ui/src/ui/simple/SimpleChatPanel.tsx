@@ -250,6 +250,9 @@ export function SimpleChatPanel({
             }
           },
           onDoneText: (data) => {
+            // 终态前必须 flush rAF buffer，否则缓冲未刷的 chunks 会在
+            // setDraftContent(full_text) 之后 append → final content = full_text + 残余 chunks。
+            chat.flushStreamingChunks();
             doneTextReceived = true;
             const id = ensureDraft();
             chat.setDraftContent(id, data.full_text);
@@ -260,6 +263,9 @@ export function SimpleChatPanel({
             chat.setDraftStatus(id, "pending");
           },
           onDoneTools: () => {
+            // chat_reply 流式期累积的 chunks 在 buffer 里，setDraftStatus(discarded)
+            // 前必须 flush，否则 chat_reply 末尾几个字符丢失。
+            chat.flushStreamingChunks();
             clearThinking();
             // tool calls 已在 onToolCall 里逐个 append；done_tools 仅作为流结束信号。
             // - 双 emit（fullText + tools 共存）：done_text 已先到，draft 是 pending，不动
@@ -270,6 +276,8 @@ export function SimpleChatPanel({
             }
           },
           onError: (data) => {
+            // partial draft / partial chat_reply 内容应该完整落地后再显示 error。
+            chat.flushStreamingChunks();
             clearThinking();
             const codeSuffix = data.error_code ? `[${data.error_code}] ` : "";
             const partialSuffix = data.partial_draft_label
@@ -286,6 +294,7 @@ export function SimpleChatPanel({
             }
           },
           onCancelled: () => {
+            chat.flushStreamingChunks();
             clearThinking();
             if (draftId) chat.setDraftStatus(draftId, "discarded");
           },
@@ -352,6 +361,11 @@ export function SimpleChatPanel({
       }
     },
     [auPath, chat, refreshChapterContext, showError, showSuccess, t],
+  );
+
+  const handleAcceptDraftSync = useCallback(
+    (messageId: string) => { void handleAcceptDraft(messageId); },
+    [handleAcceptDraft],
   );
 
   const handleRegenerateDraft = useCallback(
@@ -566,7 +580,7 @@ export function SimpleChatPanel({
           isStreaming={dispatch.isStreaming}
           globalBusy={globalBusy}
           thinkingActive={thinkingActive}
-          onAcceptDraft={(id) => void handleAcceptDraft(id)}
+          onAcceptDraft={handleAcceptDraftSync}
           onRegenerateDraft={handleRegenerateDraft}
           onDiscardDraft={handleDiscardDraft}
           onConfirmTool={handleConfirmTool}

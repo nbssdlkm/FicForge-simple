@@ -1,7 +1,7 @@
 // Copyright (c) 2026 FicForge Contributors
 // Licensed under the GNU Affero General Public License v3.0.
 
-import { useState, useEffect, useRef } from "react";
+import { memo, useState, useEffect, useRef } from "react";
 import { AlertCircle, BookOpen, ChevronDown, ChevronUp } from "lucide-react";
 import type { SimpleChapterPreviewMessage } from "../types";
 import { Card } from "../../shared/Card";
@@ -16,7 +16,7 @@ interface ChapterPreviewCardProps {
   onToggleExpanded: (messageId: string) => void;
 }
 
-export function ChapterPreviewCard({
+function ChapterPreviewCardImpl({
   message,
   auPath,
   onToggleExpanded,
@@ -126,3 +126,5 @@ export function ChapterPreviewCard({
     </Card>
   );
 }
+
+export const ChapterPreviewCard = memo(ChapterPreviewCardImpl);

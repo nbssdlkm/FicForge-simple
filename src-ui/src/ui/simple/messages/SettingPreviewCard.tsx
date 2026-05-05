@@ -1,7 +1,7 @@
 // Copyright (c) 2026 FicForge Contributors
 // Licensed under the GNU Affero General Public License v3.0.
 
-import { useState, useEffect, useRef } from "react";
+import { memo, useState, useEffect, useRef } from "react";
 import { AlertCircle, ChevronDown, ChevronUp, FileText } from "lucide-react";
 import type { SimpleSettingPreviewMessage } from "../types";
 import { Card } from "../../shared/Card";
@@ -17,7 +17,7 @@ interface SettingPreviewCardProps {
   onToggleExpanded: (messageId: string) => void;
 }
 
-export function SettingPreviewCard({
+function SettingPreviewCardImpl({
   message,
   auPath,
   fandomPath,
@@ -149,3 +149,5 @@ export function SettingPreviewCard({
     </Card>
   );
 }
+
+export const SettingPreviewCard = memo(SettingPreviewCardImpl);
