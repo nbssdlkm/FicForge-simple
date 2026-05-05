@@ -33,6 +33,7 @@ import { FileChapterRepository } from "../../repositories/implementations/file_c
 import { FileDraftRepository } from "../../repositories/implementations/file_draft.js";
 import { MockAdapter } from "../../repositories/__tests__/mock_adapter.js";
 import type { LLMProvider, LLMResponse, LLMChunk } from "../../llm/provider.js";
+import type { TelemetryEvent, TelemetrySink } from "../agent_telemetry.js";
 
 function makeStreamProvider(chunks: LLMChunk[]): LLMProvider {
   return {
@@ -930,9 +931,10 @@ describe("dispatch_simple_chat", () => {
     expect(events.find((e) => e.type === "error")).toBeUndefined();
   });
 
-  it("forceToolOnly：finish='tool_calls' + fullText 非空 → tool only + console.warn 丢 text（v4 盲审 P0-1）", async () => {
+  it("forceToolOnly：finish='tool_calls' + fullText 非空 → tool only + telemetry emit force_tool_only_with_text（v4 盲审 P0-1）", async () => {
     // 用 chat_reply 触发 terminal break；测试焦点是 forceToolOnly 模式下 fullText 被
-    // 丢弃 + console.warn 触发，与具体 tool 名无关。
+    // 丢弃 + telemetry "force_tool_only_with_text" 事件触发，与具体 tool 名无关。
+    // commit Layer 5 后：旧 console.warn 改为 telemetry.emit，本 test 用 mock sink 捕获。
     const adapter = new MockAdapter();
     const provider = makeStreamProvider([
       { delta: "我先想想", is_final: false, input_tokens: 0, output_tokens: null, finish_reason: null },
@@ -944,25 +946,29 @@ describe("dispatch_simple_chat", () => {
       { delta: "", is_final: true, input_tokens: null, output_tokens: 5, finish_reason: "tool_calls" },
     ]);
 
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const events = await collect(dispatch_simple_chat(makeBaseParams(adapter, provider, "看第二章")));
+    const emitted: TelemetryEvent[] = [];
+    const mockSink: TelemetrySink = { emit: (e) => emitted.push(e) };
+    const events = await collect(
+      dispatch_simple_chat({
+        ...makeBaseParams(adapter, provider, "看第二章"),
+        _telemetry_override: mockSink,
+      }),
+    );
 
-      // tool_calls finish_reason 强制 tool 路径，丢弃 fullText
-      expect(events.find((e) => e.type === "done_text")).toBeUndefined();
-      expect(events.find((e) => e.type === "done_tools")).toBeDefined();
+    // tool_calls finish_reason 强制 tool 路径，丢弃 fullText
+    expect(events.find((e) => e.type === "done_text")).toBeUndefined();
+    expect(events.find((e) => e.type === "done_tools")).toBeDefined();
 
-      // warn 必须触发（提示用户 LLM 在 tool_calls 模式下还发了 text）
-      expect(warnSpy).toHaveBeenCalled();
-      const warnMsg = warnSpy.mock.calls[0]?.[0] ?? "";
-      expect(String(warnMsg)).toContain("tool_calls");
-      expect(String(warnMsg)).toContain("text 内容丢弃");
-
-      // draft 不应落盘（forceToolOnly 不写 draft）
-      const drafts = await new FileDraftRepository(adapter).list_by_chapter("au_test", 1);
-      expect(drafts).toHaveLength(0);
-    } finally {
-      warnSpy.mockRestore();
+    // telemetry 事件触发（提示 LLM 在 tool_calls 模式下还发了 text）
+    const forceEvent = emitted.find((e) => e.kind === "force_tool_only_with_text");
+    expect(forceEvent).toBeDefined();
+    if (forceEvent && forceEvent.kind === "force_tool_only_with_text") {
+      expect(forceEvent.agentName).toBe("simple_chat");
+      expect(forceEvent.fullTextLen).toBeGreaterThan(0);
     }
+
+    // draft 不应落盘（forceToolOnly 不写 draft）
+    const drafts = await new FileDraftRepository(adapter).list_by_chapter("au_test", 1);
+    expect(drafts).toHaveLength(0);
   });
 });

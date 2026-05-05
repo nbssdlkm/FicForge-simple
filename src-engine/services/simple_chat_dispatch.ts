@@ -38,6 +38,9 @@ import { SIMPLE_AGENT_MAX_ITER } from "../config/simple_features.js";
 import { type ToolBuffer, applyToolDelta, finalizeToolCalls, extractPartialJsonStringField } from "./tool_stream_buffer.js";
 import { repairAndValidateToolArgs, type RepairTrace } from "./tool_args_repair.js";
 import { SIMPLE_TOOL_SCHEMAS, SIMPLE_TOOL_PATH_FIELDS } from "../domain/simple_tools_zod.js";
+import { createTelemetry, type TelemetrySink } from "./agent_telemetry.js";
+
+const SIMPLE_AGENT_NAME = "simple_chat";
 
 // ---------------------------------------------------------------------------
 // 常量 — UI 端 switch case 引用，避免字符串散落
@@ -134,6 +137,8 @@ export interface SimpleChatDispatchParams {
   _provider_override?: LLMProvider;
   /** 测试注入：override tools 列表。默认走 get_tools_for_mode("simple")。 */
   _tools_override?: ToolDefinition[];
+  /** 测试注入：override telemetry sink。默认走 createTelemetry() (consoleSink fallback)。 */
+  _telemetry_override?: TelemetrySink;
 }
 
 function nextDraftLabel(existingLabels: string[]): string {
@@ -357,8 +362,10 @@ export async function* dispatch_simple_chat(
     project, state, settings,
     chapter_repo, draft_repo, adapter,
     language = "zh", signal,
-    _provider_override, _tools_override,
+    _provider_override, _tools_override, _telemetry_override,
   } = params;
+
+  const telemetry = _telemetry_override ?? createTelemetry();
 
   let label = "";
   let fullText = "";          // 仅 latest iter 的累积，partial rescue 用
@@ -499,11 +506,12 @@ export async function* dispatch_simple_chat(
         chatReplyGuardCount < MAX_CHAT_REPLY_GUARD_RETRIES
       ) {
         chatReplyGuardCount++;
-        console.warn(
-          `[dispatch_simple_chat iter=${iter}] chat_reply 偏离 guard #${chatReplyGuardCount}：` +
-          `LLM 走了 text path 但 user_input 不像续写指令；丢弃 ${fullText.length} chars buffered，` +
-          `注入 hint 重试。`,
-        );
+        telemetry.emit({
+          kind: "chat_reply_deviation_guard",
+          agentName: SIMPLE_AGENT_NAME,
+          count: chatReplyGuardCount,
+          iter,
+        });
         // 注入 user-role hint（thinking 模型对 user-role 指令权重 > system message middle 段）
         internalHistory.push({
           role: "user",
@@ -536,10 +544,12 @@ export async function* dispatch_simple_chat(
         // guard 模式）。重试上限到达才 emit error 终结。
         if (chatReplyGuardCount < MAX_CHAT_REPLY_GUARD_RETRIES) {
           chatReplyGuardCount++;
-          console.warn(
-            `[dispatch_simple_chat iter=${iter}] EMPTY_RESPONSE guard #${chatReplyGuardCount}：` +
-            `模型返回空响应，注入 hint 让其简洁回复。`,
-          );
+          telemetry.emit({
+            kind: "empty_response_guard",
+            agentName: SIMPLE_AGENT_NAME,
+            count: chatReplyGuardCount,
+            iter,
+          });
           internalHistory.push({
             role: "user",
             content: language === "en"
@@ -567,9 +577,11 @@ export async function* dispatch_simple_chat(
       // terminal（chat_reply / mutating tool valid args / 协议异常）或 retry（args 不全）。
       if (forceToolOnly) {
         if (hasFullText) {
-          console.warn(
-            `[dispatch_simple_chat iter=${iter}] finishReason='tool_calls' 但同时收到 fullText (${fullText.length} 字符)，按 LLM 决策走 tool 路径，text 内容丢弃`,
-          );
+          telemetry.emit({
+            kind: "force_tool_only_with_text",
+            agentName: SIMPLE_AGENT_NAME,
+            fullTextLen: fullText.length,
+          });
         }
         const calls = finalizeToolCalls(toolBuffers);
 
@@ -734,10 +746,11 @@ export async function* dispatch_simple_chat(
       const emitTools = hasTools;
 
       if (hasFullText && hasMutatingInBatch) {
-        console.warn(
-          `[dispatch_simple_chat iter=${iter}] 双 emit + mutating tool：fullText (${fullText.length} chars) ` +
-          `当成 LLM 解释（discarded draft），不写 chapter draft`,
-        );
+        telemetry.emit({
+          kind: "double_emit_with_mutating_tool",
+          agentName: SIMPLE_AGENT_NAME,
+          fullTextLen: fullText.length,
+        });
       }
 
       // 走到这里说明 chat_reply guard retry 上限已达 / 已被绕过；如果 suppressTokens
