@@ -458,11 +458,17 @@ function handleError(statusCode: number, bodyText: string): never {
       "does not support function",
       "model does not support tool",
     ];
-    if (forcedToolChoicePhrases.some((p) => lower.includes(p))) {
-      throw new LLMError("forced_tool_choice_unsupported", "当前模型不支持指定 tool_choice，请用 auto 模式", ["retry"], 400);
-    }
+    // 检查顺序：先 toolUnsupported 后 forcedToolChoice。
+    // 防御性场景：如果某模型返回 "tool_choice is not supported because tools are
+    // not supported"（同时含两组关键字），应被识别为 tools_unsupported（语义更重，
+    // 模型完全无法 tool call），而非 forced_tool_choice_unsupported（仅不支持
+    // forced 模式但能 auto）。误判会让 dispatch 无限重试 "auto" 死循环。
+    // Review A 2026-05-05 P1 修复。
     if (toolUnsupportedPhrases.some((p) => lower.includes(p))) {
       throw new LLMError("tools_unsupported", "当前模型不支持 tool calling", ["retry"], 400);
+    }
+    if (forcedToolChoicePhrases.some((p) => lower.includes(p))) {
+      throw new LLMError("forced_tool_choice_unsupported", "当前模型不支持指定 tool_choice，请用 auto 模式", ["retry"], 400);
     }
   }
 

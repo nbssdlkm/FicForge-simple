@@ -367,6 +367,34 @@ export async function* dispatch_simple_chat(
 
   const telemetry = _telemetry_override ?? createTelemetry();
 
+  // Awais 帖子核心 telemetry 价值（"模型一退化用户没发现，日志已经能看出"）：
+  // 每次 repairToolArgs 调用后逐条 emit tool_input_repaired (per RepairTrace) +
+  // tool_input_invalid (when !success)。所有 3 个 dispatch repairToolArgs 调用点
+  // (read-only 2 处 + mutating batch 1 处) 共用此 helper。
+  const emitRepairTelemetry = (
+    toolName: string,
+    repaired: { repairs: RepairTrace[]; success: boolean },
+  ) => {
+    for (const r of repaired.repairs) {
+      telemetry.emit({
+        kind: "tool_input_repaired",
+        agentName: SIMPLE_AGENT_NAME,
+        toolName,
+        repairKind: r.kind,
+        field: r.field,
+      });
+    }
+    if (!repaired.success) {
+      telemetry.emit({
+        kind: "tool_input_invalid",
+        agentName: SIMPLE_AGENT_NAME,
+        toolName,
+        // RepairResult 不直接给 issue count，0 占位（D-0046 决策可改为 remainingIssues.length）
+        remainingIssueCount: 0,
+      });
+    }
+  };
+
   let label = "";
   let fullText = "";          // 仅 latest iter 的累积，partial rescue 用
   const startTime = performance.now();
@@ -599,8 +627,9 @@ export async function* dispatch_simple_chat(
               throw new DOMException("aborted", "AbortError");
             }
             yield { type: "tool_call", data: c };
-            const { args } = repairToolArgs(c.function.name, c.function.arguments);
-            const result = await executeReadTool(c.function.name, args, { au_id, chapter_repo, adapter });
+            const repaired = repairToolArgs(c.function.name, c.function.arguments);
+            emitRepairTelemetry(c.function.name, repaired);
+            const result = await executeReadTool(c.function.name, repaired.args, { au_id, chapter_repo, adapter });
             if (signal?.aborted) {
               throw new DOMException("aborted", "AbortError");
             }
@@ -648,8 +677,9 @@ export async function* dispatch_simple_chat(
               throw new DOMException("aborted", "AbortError");
             }
             yield { type: "tool_call", data: c };
-            const { args } = repairToolArgs(c.function.name, c.function.arguments);
-            const result = await executeReadTool(c.function.name, args, { au_id, chapter_repo, adapter });
+            const repaired = repairToolArgs(c.function.name, c.function.arguments);
+            emitRepairTelemetry(c.function.name, repaired);
+            const result = await executeReadTool(c.function.name, repaired.args, { au_id, chapter_repo, adapter });
             if (signal?.aborted) {
               throw new DOMException("aborted", "AbortError");
             }
@@ -675,6 +705,7 @@ export async function* dispatch_simple_chat(
         // error tool_result 让 LLM retry；args 都齐则 emit ToolCallCard + break PENDING。
         const validations = calls.map((c) => {
           const repaired = repairToolArgs(c.function.name, c.function.arguments);
+          emitRepairTelemetry(c.function.name, repaired);
           return {
             call: c,
             isMutating: isMutatingTool(c.function.name),
@@ -824,6 +855,12 @@ export async function* dispatch_simple_chat(
       });
       try {
         await withAuLock(au_id, async () => { await draft_repo.save(partial); });
+        telemetry.emit({
+          kind: "partial_draft_rescued",
+          agentName: SIMPLE_AGENT_NAME,
+          label,
+          len: fullText.length,
+        });
       } catch { /* 已是兜底，再失败也不阻断 error 回报 */ }
     }
 
