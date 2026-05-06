@@ -72,17 +72,22 @@ export function SimpleChatHistory({
   // 视为程序触发不更新 isPinned。用 timestamp 替代 boolean flag 防两类 race（V1
   // Review V1-A P0-2）：(a) scrollTop 赋值在已贴底时浏览器**不发 scroll event**
   // → boolean flag 永远停 true → 后续用户真滚动被吞；(b) 浏览器异步多发 scroll
-  // event → boolean flag 只 swallow 第一次 → 后续被错认为用户滚动。100ms 窗口
+  // event → boolean flag 只 swallow 第一次 → 后续被错认为用户滚动。300ms 窗口
   // 远大于浏览器 scroll event 同帧 latency 但远小于人手指反应（200ms+）。
+  // 扩大至 300ms 是因为低端 Android WebView 主线程 busy 时 scroll event 延迟可达
+  // 150-300ms，100ms 窗口会错判为用户操作 → isPinned 被误设 false → 流式不再贴底。
   const programmaticUntilRef = useRef(0);
-  const PROGRAMMATIC_WINDOW_MS = 100;
+  const PROGRAMMATIC_WINDOW_MS = 300;
+  // 动态行高：移动端大字号（24px+）下 50px 仅 ~2 行，用户稍滑就被判离开底部。
+  // mount + AU 切换时从 scroll 容器的 computed style 读取真实行高，2 行以内算贴底。
+  const lineHeightRef = useRef(50);
 
   const handleScroll = useCallback(() => {
     if (performance.now() < programmaticUntilRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-    isPinnedRef.current = dist < 50;
+    isPinnedRef.current = dist < Math.max(50, lineHeightRef.current * 2);
   }, []);
 
   // AU 切换 reset：滚动状态绑组件实例（refs 跨 AU 不会自动 reset），新 AU 默认
@@ -92,6 +97,17 @@ export function SimpleChatHistory({
     isPinnedRef.current = true;
     lastSignatureRef.current = "";
     programmaticUntilRef.current = 0;
+    lineHeightRef.current = 50;
+  }, [auPath]);
+
+  // 读取 scroll 容器的真实行高，用于 isPinned 动态阈值（移动端大字号适配）。
+  // parseFloat 对 "normal" / 百分比 / em 等非 px 值返回 NaN → fallback 50。
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const lh = getComputedStyle(el).lineHeight;
+    const px = parseFloat(lh);
+    lineHeightRef.current = Number.isFinite(px) && px > 0 ? px : 50;
   }, [auPath]);
 
   // 流式期 / 新消息进入时滚到底；用户手动滚到上方时不强行回拉。

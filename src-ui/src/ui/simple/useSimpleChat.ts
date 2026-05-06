@@ -14,7 +14,7 @@
  * - 跨 hook 只传 value（streaming hook 调本 hook 的 method 改 message）
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getSimpleChat, saveSimpleChat, type SimpleChatMessageEnvelope } from "../../api/engine-client";
 import {
   makeMessageId,
@@ -105,6 +105,10 @@ export interface UseSimpleChatResult {
 }
 
 const DEBOUNCE_MS = 200;
+
+/** 单 message 累积 chunk 字节超此值强制同步 flush，绕过 rAF。防止 tab 切后台
+ * rAF throttle 时 buffer 无限增长（低端设备后台 1fps，30KB+ 章节内存压力）。 */
+const BUFFER_FLUSH_THRESHOLD = 50_000;
 
 export function useSimpleChat(auPath: string): UseSimpleChatResult {
   const [messages, setMessages] = useState<SimpleChatMessage[]>([]);
@@ -259,10 +263,15 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
   const appendAssistantChunk = useCallback(
     (id: string, chunk: string) => {
       const cur = pendingChunksRef.current.get(id) ?? "";
-      pendingChunksRef.current.set(id, cur + chunk);
-      scheduleFlush();
+      const next = cur + chunk;
+      pendingChunksRef.current.set(id, next);
+      if (next.length > BUFFER_FLUSH_THRESHOLD) {
+        flushChunks();
+      } else {
+        scheduleFlush();
+      }
     },
-    [scheduleFlush],
+    [scheduleFlush, flushChunks],
   );
 
   const appendToolResultMessage = useCallback(
@@ -307,10 +316,15 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
   const appendDraftChunk = useCallback(
     (id: string, chunk: string) => {
       const cur = pendingChunksRef.current.get(id) ?? "";
-      pendingChunksRef.current.set(id, cur + chunk);
-      scheduleFlush();
+      const next = cur + chunk;
+      pendingChunksRef.current.set(id, next);
+      if (next.length > BUFFER_FLUSH_THRESHOLD) {
+        flushChunks();
+      } else {
+        scheduleFlush();
+      }
     },
-    [scheduleFlush],
+    [scheduleFlush, flushChunks],
   );
 
   const setDraftContent = useCallback(
@@ -479,29 +493,35 @@ export function useSimpleChat(auPath: string): UseSimpleChatResult {
     setMessages([]);
   }, []);
 
-  return {
-    messages,
-    isLoaded,
-    loadError,
-    appendUserMessage,
-    appendAssistantMessage,
-    appendAssistantChunk,
-    appendToolResultMessage,
-    appendDraftMessage,
-    appendDraftChunk,
-    flushStreamingChunks,
-    setDraftContent,
-    setDraftLabel,
-    setDraftGeneratedWith,
-    setDraftStatus,
-    markDraftAccepted,
-    appendToolCallMessage,
-    setToolCallStatus,
-    appendChapterPreviewMessage,
-    appendSettingPreviewMessage,
-    togglePreviewExpanded,
-    appendSystemMessage,
-    removeMessage,
-    clearMessages,
-  };
+  return useMemo(
+    () => ({
+      messages,
+      isLoaded,
+      loadError,
+      appendUserMessage,
+      appendAssistantMessage,
+      appendAssistantChunk,
+      appendToolResultMessage,
+      appendDraftMessage,
+      appendDraftChunk,
+      flushStreamingChunks,
+      setDraftContent,
+      setDraftLabel,
+      setDraftGeneratedWith,
+      setDraftStatus,
+      markDraftAccepted,
+      appendToolCallMessage,
+      setToolCallStatus,
+      appendChapterPreviewMessage,
+      appendSettingPreviewMessage,
+      togglePreviewExpanded,
+      appendSystemMessage,
+      removeMessage,
+      clearMessages,
+    }),
+    // Only state values as deps — all callbacks are useCallback-stabilized and never
+    // change identity. Listing them would be false-positive cargo cult.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [messages, isLoaded, loadError],
+  );
 }
