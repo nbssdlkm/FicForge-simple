@@ -2,24 +2,28 @@
 
 > ⚠️ **FORK NOTE**：这是从主仓库 `D:\fanfic-system` fork 出来的简版（FicForge Lite）。
 > - **这个仓库的目的**：作为主 app 未来交互模式（ChatGPT 式对话面板 + 全塞 prompt）的设计原型，验证好后迁回主 app。同时填补 ChatGPT app 闪退期的写作工具空缺。
-> - **下次开新会话第一件事**：**真机 V1-V5 全回归**（V1 修复要验，V2-V5 不能引入回归）。13 commits 已落地（5 层 harness + dispatch 切到 runAgentLoop + V2 schema fix + V1 流式卡顿修复），agent_loop API v1 已立 ready-for-future-agents (M8/M9 启动直接 import)。
+> - **下次开新会话第一件事**：**真机 V1-V5 全回归**（V1 修复要验，V2-V5 不能引入回归）。14 commits 已落地（5 层 harness + dispatch 切到 runAgentLoop + V2 schema fix + V1 流式卡顿修复 + V1 P1 backlog 5 条），agent_loop API v1 已立 ready-for-future-agents (M8/M9 启动直接 import)。
 >
-> **真机 V1-V5 现状（2026-05-05 真机过 + 2026-05-06 V1 修复）**：
-> - **(V1) 简单 chat ✅→ c37c151 流式卡顿修复待真机重测** — chat_reply 流式 PASS。**流式 UI 卡顿（屏幕上下卡 / 向上滑被拉回底部）已修**：4 类修复（isPinnedRef 检测距底部 < 50px 才贴底 / programmaticUntilRef timestamp 100ms 窗口防程序 scroll 误判用户 / rAF 调度 setMessages 60fps 节流 / 7 个 message 子组件 React.memo）+ 2 个 review-driven P0（isPinnedRef 跨 AU reset / programmaticRef "no event" race）。**待重测**：长 chat_reply 流式期向上滑应不被拉回；切 AU 后新 AU 应自动滚到底；流式中途取消断网 buffer 完整落地不丢字
+> **真机 V1-V5 现状（2026-05-05 真机过 + 2026-05-06 V1 修复 + 2026-05-07 V1 P1 backlog 修）**：
+> - **(V1) 简单 chat ✅→ c37c151 + cdb41eb 待真机重测** — chat_reply 流式 PASS。**流式 UI 卡顿（屏幕上下卡 / 向上滑被拉回底部）已修**（c37c151）+ **P1 backlog 5 条已修**（cdb41eb，含 deepseek 重审新发现 1 P0：programmaticUntilRef 100ms Android WebView 偏短）。**c37c151 待重测**：长 chat_reply 流式期向上滑应不被拉回；切 AU 后新 AU 应自动滚到底；流式中途取消断网 buffer 完整落地不丢字。**cdb41eb 新增待验场景**：(a) 流式期 WritingDraftCard / ToolCallCard 不再每 rAF 重渲染（chat 对象 useMemo wrap → SimpleChatPanel 5 处 useCallback dep [chat,...] 引用稳 → callback prop 稳 → React.memo 真生效）；(b) 低端 Android 流式贴底不被错判（PROGRAMMATIC_WINDOW_MS 100ms → 300ms）；(c) 移动端无障碍大字号 24px+ 滑 1.5 行不被错判离底（isPinned 阈值 50px → max(50, lineHeight*2)）；(d) tab 切后台返回不丢长 chunk（rAF buffer 50K 同步 flush guard）
 > - **(V2) mutating 单工具确认 ✅** — `d87162d` simple_tools_zod.ts 9 处 required string 改 `requiredString()` helper 含 `.refine(s => s.trim().length > 0)` 拒空字符串 args，真机重测全过。修因：LLM 给空字符串 args，旧 Zod `z.string()` 接受空字符串绕过 `validateToolArgs` 的 missing 判据，导致改设定时 ToolCallCard 弹空内容
 > - **(V3) telemetry 链路 ✅** — logcat 抓 8 条 `[telemetry] *` 事件（double_emit_with_mutating_tool / chat_reply_deviation_guard / force_tool_only_with_text）
 > - **(V4) read-only auto fetch ✅**
 > - **(V5) partial rescue ✅**
 >
 > **V1 真机重测全过 → 合并 main**。如再发现回归立即 revert 对应 commit。**已落地 commits**（feat/agent-harness-v1 main..HEAD，从新到旧）：
-> `c37c151` (V1 流式卡顿修复 isPinned + rAF + memo) → `d87162d` (V2 schema fix) → `6f37879` (CLAUDE.md FORK NOTE 上轮) → `1e791ae` (commit 8 dispatch 切到 runAgentLoop) → `1019e67` (L3 API v1 扩展) → `a8d22a4` (Review A P1 + B P0) → `fe32be5` (L3 agent_loop 骨架) → `e034e44` (L5 telemetry) → `351f796` (L1 接入 dispatch) → `c466d7e` (L4 capabilities + BUG 3.1) → `2c547d4` (L2 stream buffer) → `0ef4d78` (L1 tool args repair)。
+> `cdb41eb` (V1 P1 backlog 5 条 — useMemo wrap + 300ms 窗口 + lineHeight 动态 + rAF buffer guard + memo 回归测试) → `c37c151` (V1 流式卡顿修复 isPinned + rAF + memo) → `d87162d` (V2 schema fix) → `6f37879` (CLAUDE.md FORK NOTE 上轮) → `1e791ae` (commit 8 dispatch 切到 runAgentLoop) → `1019e67` (L3 API v1 扩展) → `a8d22a4` (Review A P1 + B P0) → `fe32be5` (L3 agent_loop 骨架) → `e034e44` (L5 telemetry) → `351f796` (L1 接入 dispatch) → `c466d7e` (L4 capabilities + BUG 3.1) → `2c547d4` (L2 stream buffer) → `0ef4d78` (L1 tool args repair)。
 >
-> **V1 修复 P1 backlog**（cbc v4-pro 双盲审 + 针对性审找出，评估后未修，下次有空一起做）：
-> - `chat` 对象 ref 流式期不稳 → WritingDraftCard / ToolCallCard memo defeated。useSimpleChat return 用 useMemo wrap 或拆 state/actions。**修法 churn 大 + 流式期主体 AssistantMessage memo 仍有效，影响有限**
-> - rAF buffer 无 size guard：tab 后台 rAF throttle 时 buffer 无限增长（30KB+ 章节内存压力）
-> - rAF callback unmount race 缺 mountedRef guard（cancelAnimationFrame cover 99%，1% 边界）
-> - SimpleChatHistory 50px isPinned 阈值在 mobile 大字号下偏小（用户离底部 1.5 行就被算"贴底"）
-> - messages.memo.test.tsx 仅测 1 个组件（其它 6 个 pattern 一致风险低）
+> **V1 P1 backlog ✅ 已修**（cdb41eb，2026-05-07 派 deepseek-tui agent mode v4-pro 跑，CC 接力 self-check）：
+> - ✅ T1 `chat` 对象 ref 流式期不稳 → useSimpleChat return useMemo wrap（仅 dep `[messages, isLoaded, loadError]` 不列 callback handler）。SimpleChatPanel 5 处 useCallback dep `[chat,...]` 引用稳 → WritingDraftCard / ToolCallCard onAccept/onConfirm 等 callback prop 稳 → React.memo 真生效。**deepseek 重审升 P0**（流式期 WritingDraftCard 每 rAF 都重渲染削弱 rAF 节流收益）
+> - ✅ T2 PROGRAMMATIC_WINDOW_MS 100ms → 300ms（**deepseek 新发现 P0**，低端 Android WebView 主线程 busy 时 scroll event 延迟 150-300ms，100ms 窗口错判用户操作 → isPinned 误设 false → 流式不再贴底）
+> - ✅ T3 SimpleChatHistory 50px isPinned 阈值 → `Math.max(50, lineHeight*2)` 动态（lineHeightRef + getComputedStyle 在 mount + auPath 切换读，移动端无障碍大字号 24px+ 适配）
+> - ✅ T4 rAF buffer 50K 同步 flush guard（BUFFER_FLUSH_THRESHOLD 文件顶部常量单一真相源，appendAssistantChunk + appendDraftChunk 累积超阈值绕过 rAF 同步 flush，防 tab 后台 rAF throttle 时 buffer 无限增长）
+> - ✅ T5 messages.memo.test.tsx 6 组件回归测试（UserMessage / SystemMessage / WritingDraftCard / ToolCallCard / ChapterPreviewCard / SettingPreviewCard）+ WritingDraftCard / ToolCallCard 多加 callback-change case（fireEvent.click 验新 callback 被调用避免 false positive）。Preview 两个 callback-change case 因 jsdom 触发 getChapterContent fetch 难 mock 降级保 stable-output。**测试 168 → 181，0 regression**
+>
+> **未修（评估后留 backlog）**：rAF callback unmount race 缺 mountedRef guard（cancelAnimationFrame cover 99%，1% 边界，churn 不值得）。CC 自检 minor 观察：T3 两 useEffect 同 dep `[auPath]` 可合并但分离更清晰、T4 dep `flushChunks` 加进数组是 cargo（永不变 useCallback empty dep）但符合 eslint，都不修。
+>
+> **派活工具笔记**：deepseek-tui CLI `exec` / `-p` 路径对长 / 含 markdown 代码 fence 的 prompt 偶发返回空（exit 0 / output ""，无报错）。**确定性 bug 但触发条件不明**：非 argv 限制（38K+ 才报错）、非 size 单调（16K 能回 28K 不能）、非 rate limit（3 次稳定 empty）。HTTP `serve --http` 路径稳定（cdb41eb fix 任务 28K brief 实跑通）。**长 prompt 必走 HTTP**。详见 [deepseek_tui_quickstart.md](~/.claude/projects/D--fanfic-system-simple/memory/deepseek_tui_quickstart.md) + [cbc_vs_deepseek_tui.md](~/.claude/projects/D--fanfic-system-simple/memory/cbc_vs_deepseek_tui.md)。
 >
 > **dirty file 提醒**：`src-ui/scripts/android-install-remote.mjs` working tree 有 hardcoded IP 改动（搬家后 minipc 192.168.1.101 → 192.168.5.6），是机器特定不应 commit。`~/.android-build.machine.json` 已同步。重构为读 machine config 是 D-0046 P3 backlog。
 > 决策记录：[D-0046](docs/internal/decisions/D-0046-agent-harness-v1.md) (agent harness v1) / [D-0044](docs/internal/decisions/D-0044-simple-tool-executor-hook.md) (executor hook)。
