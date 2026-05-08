@@ -14,6 +14,7 @@ import { Button } from "../shared/Button";
 import { Input, Textarea } from "../shared/Input";
 import { Modal } from "../shared/Modal";
 import { EmptyState } from "../shared/EmptyState";
+import { ListRow } from "../shared/ListRow";
 import { SegmentedTabs } from "../shared/SegmentedTabs";
 import { SettingsMarkdown } from "../shared/SettingsMarkdown";
 import { SettingsChatPanel } from "../shared/settings-chat/SettingsChatPanel";
@@ -301,20 +302,18 @@ function MobileFandomViewInner({ fandomPath, onNavigate }: MobileFandomViewProps
             }]}
           />
         ) : (
-          currentFiles.map((file) => (
-            <button
-              key={file.filename}
-              type="button"
-              className="flex w-full items-center justify-between rounded-r-sm border border-rule border-l-2 border-l-gold bg-surface px-4 py-3.5 text-left transition-colors hover:bg-rule-soft"
-              onClick={() => handleSelectFile(file.filename, category)}
-            >
-              <div className="min-w-0">
-                <p className="truncate font-display text-base font-medium text-text">{file.name}</p>
-                <p className="mt-1 font-sans text-[10px] font-medium uppercase tracking-[0.12em] text-gold">{categoryLabel}</p>
-              </div>
-              <FileText size={16} className="ml-3 shrink-0 text-text/30" />
-            </button>
-          ))
+          currentFiles.map((file, idx) => {
+            const callPrefix = category === "core_characters" ? "CH" : "WB";
+            const callNoStr = `${callPrefix}.${String(idx + 1).padStart(3, "0")}`;
+            return (
+              <ListRow
+                key={file.filename}
+                callNo={callNoStr}
+                title={file.name}
+                onClick={() => handleSelectFile(file.filename, category)}
+              />
+            );
+          })
         )}
 
         {/* Add button when list not empty */}
