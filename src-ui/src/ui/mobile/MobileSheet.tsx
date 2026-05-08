@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license text.
 
 import type { HTMLAttributes, ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import { goldLine } from "../shared/tokens";
@@ -35,7 +36,11 @@ export function MobileSheet({
 
   if (!isOpen) return null;
 
-  return (
+  // Render via portal to document.body so the sheet escapes any ancestor
+  // stacking context (e.g. fandom header uses backdrop-blur which creates a
+  // new stacking context — without portal the z-50 sheet gets clipped to the
+  // header's painted region instead of covering the viewport).
+  const sheet = (
     <div className="fixed inset-0 z-50 md:hidden">
       <button
         type="button"
@@ -76,4 +81,5 @@ export function MobileSheet({
       </div>
     </div>
   );
+  return createPortal(sheet, document.body);
 }
