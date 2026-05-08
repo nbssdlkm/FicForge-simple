@@ -235,37 +235,48 @@ export function TrashPanel({ scope, path, onRestore, refreshToken = 0, disabled 
           {entries.map((entry) => {
             const expiresInDays = getDaysUntilExpiry(entry.expires_at);
             const isBusy = pendingId === entry.trash_id || isClearingAll;
+            const isDir = isDirectoryEntry(entry);
+            const isExpiringSoon = expiresInDays !== null && expiresInDays <= 3;
             return (
               <div
                 key={entry.trash_id}
-                className="rounded-lg border border-black/10 bg-background/60 p-3 shadow-subtle dark:border-white/10"
+                className="rounded-r-sm border border-rule border-l-2 border-l-gold bg-surface px-4 py-3"
               >
-                <div className="flex items-start gap-3">
-                  <div className="mt-0.5 text-text/50">
-                    {isDirectoryEntry(entry) ? <FolderOpen size={16} /> : <FileText size={16} />}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium text-text">
-                      {getEntryLabel(entry)}
-                    </div>
-                    <div
-                      className="mt-1 text-xs text-text/50"
-                      title={formatAbsoluteTime(entry.deleted_at, timeLocale)}
-                    >
-                      {t("trash.deletedAt", { time: formatRelativeTime(entry.deleted_at, timeLocale) })}
-                    </div>
-                    <div
-                      className="text-xs text-text/50"
-                      title={formatAbsoluteTime(entry.expires_at, timeLocale)}
-                    >
-                      {expiresInDays === null
-                        ? t("trash.expired")
-                        : expiresInDays > 0
-                          ? t("trash.expiresIn", { days: expiresInDays })
-                          : t("trash.expired")}
-                    </div>
-                  </div>
+                {/* Top mono row: type tag + expiry countdown (warning if ≤ 3 天) */}
+                <div className="mb-1 flex items-baseline justify-between font-mono text-[9px] uppercase tracking-[0.14em]">
+                  <span className="text-gold">
+                    {isDir
+                      ? t("trash.typeDirectory", { defaultValue: "DIR" })
+                      : t("trash.typeFile", { defaultValue: "FILE" })}
+                  </span>
+                  <span
+                    className={isExpiringSoon ? "text-warning" : "text-ink-faint"}
+                    title={formatAbsoluteTime(entry.expires_at, timeLocale)}
+                  >
+                    {expiresInDays === null
+                      ? t("trash.expired")
+                      : expiresInDays > 0
+                        ? t("trash.expiresIn", { days: expiresInDays })
+                        : t("trash.expired")}
+                  </span>
                 </div>
+                {/* Title row: icon + 名称 (display medium 15px) */}
+                <div className="flex items-center gap-2">
+                  <span className="shrink-0 text-text/50">
+                    {isDir ? <FolderOpen size={14} /> : <FileText size={14} />}
+                  </span>
+                  <p className="truncate font-display text-[15px] font-medium text-text">
+                    {getEntryLabel(entry)}
+                  </p>
+                </div>
+                {/* Subtitle: 删除时间 italic serif */}
+                <p
+                  className="mt-0.5 truncate font-serif italic text-[12px] text-ink-muted"
+                  title={formatAbsoluteTime(entry.deleted_at, timeLocale)}
+                >
+                  {t("trash.deletedAt", { time: formatRelativeTime(entry.deleted_at, timeLocale) })}
+                </p>
+                {/* Actions — restore (outline) + permanent delete (plain destructive) */}
                 <div className="mt-3 flex justify-end gap-2">
                   <Button
                     tone="neutral" fill="outline"
