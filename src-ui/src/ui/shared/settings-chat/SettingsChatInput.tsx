@@ -2,11 +2,10 @@
 // Licensed under the GNU Affero General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
-import { useState } from "react";
-import { ChevronsDown, ChevronsUp } from "lucide-react";
+import { useCallback, useRef } from "react";
+import { Send } from "lucide-react";
 import { Spinner } from "../Spinner";
 import { Button } from "../Button";
-import { Textarea } from "../Input";
 import type { LargeTextIntent } from "./types";
 
 interface SettingsChatInputProps {
@@ -24,6 +23,11 @@ interface SettingsChatInputProps {
 
 const LARGE_TEXT_THRESHOLD = 500;
 
+// Settings-mode input — visual aligned with simple/SimpleChatInput: textarea
+// + send button on the same row, Enter sends, Shift+Enter newline. Large-text
+// detection (≥ 500 chars) surfaces an Ex Libris-styled choice card above the
+// textarea (import as character / worldbuilding / instruction)。
+// Removed: collapsable toolbar (SimpleChatInput 不折叠, settings 也不需要)。
 export function SettingsChatInput({
   value,
   onChange,
@@ -36,65 +40,75 @@ export function SettingsChatInput({
   busyHint = null,
   t,
 }: SettingsChatInputProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const trimmed = value.trim();
   const showLargeTextPrompt = trimmed.length > LARGE_TEXT_THRESHOLD;
   const canSendNormally = !disableSend && !sending && trimmed.length > 0 && !showLargeTextPrompt;
 
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        if (canSendNormally) onSend();
+      }
+    },
+    [canSendNormally, onSend],
+  );
+
   return (
-    <div className="safe-area-bottom flex flex-col border-t border-black/10 bg-surface/45 dark:border-white/10">
-      <button
-        className="mx-auto flex min-h-[44px] items-center gap-1 px-4 py-1 text-xs text-text/50 transition-colors hover:text-text/70"
-        onClick={() => setCollapsed(prev => !prev)}
-      >
-        {collapsed ? <ChevronsUp size={12} /> : <ChevronsDown size={12} />}
-        {collapsed ? t("writer.expandToolbar") : t("writer.collapseToolbar")}
-      </button>
-
-      {collapsed ? (
-        <div className="flex items-center justify-center gap-3 pb-2">
-          <Button tone="accent" fill="solid" size="sm" onClick={() => setCollapsed(false)} className="min-w-[112px]">
-            {t("settingsMode.expandComposer")}
-          </Button>
-        </div>
-      ) : (
-        <div className="space-y-3 p-4 pt-0">
-          {showLargeTextPrompt ? (
-            <div className="rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm text-warning">
-              <p className="mb-3 font-medium">{t("settingsMode.largeTextDetected")}</p>
-              <div className="flex flex-wrap gap-2">
-                <Button tone="neutral" fill="outline" size="sm" onClick={() => onLargeTextAction("character")} disabled={sending || disableSend}>
-                  {t("settingsMode.importAsCharacter")}
-                </Button>
-                <Button tone="neutral" fill="outline" size="sm" onClick={() => onLargeTextAction("worldbuilding")} disabled={sending || disableSend}>
-                  {t("settingsMode.importAsWorldbuilding")}
-                </Button>
-                <Button tone="neutral" fill="plain" size="sm" onClick={() => onLargeTextAction("instruction")} disabled={sending || disableSend}>
-                  {t("settingsMode.sendAsInstruction")}
-                </Button>
-              </div>
-            </div>
-          ) : null}
-
-          <div className={`flex ${compact ? "flex-col" : "flex-col"} gap-3`}>
-            <Textarea
-              value={value}
-              onChange={(event) => onChange(event.target.value)}
-              placeholder={placeholder}
-              disabled={sending || disableSend}
-              className={`resize-none ${compact ? "min-h-[110px]" : "min-h-[128px]"} bg-background/80`}
-            />
-            <div className="flex items-center justify-end">
-              <Button tone="accent" fill="solid" onClick={onSend} disabled={!canSendNormally} className={compact ? "w-full" : "min-w-[112px] w-full sm:w-auto"}>
-                {sending ? <Spinner size="md" /> : t("settingsMode.send")}
-              </Button>
-            </div>
-            {busyHint ? (
-              <p className="text-xs text-text/50">{busyHint}</p>
-            ) : null}
+    <div className="safe-area-bottom border-t border-rule bg-surface/50 px-4 py-3 backdrop-blur">
+      {showLargeTextPrompt ? (
+        <div className="mb-3 rounded-sm border border-warning/40 bg-warning/10 px-3 py-2.5">
+          <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.14em] text-warning">
+            {t("settingsMode.largeTextDetected")}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            <Button tone="neutral" fill="outline" size="sm" onClick={() => onLargeTextAction("character")} disabled={sending || disableSend}>
+              {t("settingsMode.importAsCharacter")}
+            </Button>
+            <Button tone="neutral" fill="outline" size="sm" onClick={() => onLargeTextAction("worldbuilding")} disabled={sending || disableSend}>
+              {t("settingsMode.importAsWorldbuilding")}
+            </Button>
+            <Button tone="neutral" fill="plain" size="sm" onClick={() => onLargeTextAction("instruction")} disabled={sending || disableSend}>
+              {t("settingsMode.sendAsInstruction")}
+            </Button>
           </div>
         </div>
-      )}
+      ) : null}
+
+      <div className="mx-auto flex w-full max-w-3xl items-end gap-2">
+        <textarea
+          ref={inputRef}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={placeholder}
+          disabled={sending || disableSend}
+          rows={compact ? 2 : 3}
+          className="min-h-[3rem] flex-1 resize-none rounded-sm border border-rule bg-background px-3 py-2 font-serif text-[13px] leading-relaxed text-text placeholder:text-ink-faint outline-none transition-colors focus:border-gold-bright/60 focus:ring-1 focus:ring-gold-bright/40"
+        />
+        <Button
+          tone="accent"
+          fill="solid"
+          size="sm"
+          onClick={onSend}
+          disabled={!canSendNormally}
+          className="font-sans text-[11px] uppercase tracking-[0.08em]"
+        >
+          {sending ? (
+            <Spinner size="sm" />
+          ) : (
+            <>
+              <Send size={12} className="mr-1" />
+              {t("settingsMode.send")}
+            </>
+          )}
+        </Button>
+      </div>
+
+      {busyHint ? (
+        <p className="mt-2 font-mono text-[9px] uppercase tracking-[0.14em] text-ink-faint">{busyHint}</p>
+      ) : null}
     </div>
   );
 }

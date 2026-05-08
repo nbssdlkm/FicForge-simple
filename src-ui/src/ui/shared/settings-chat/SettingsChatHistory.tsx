@@ -3,7 +3,7 @@
 // See LICENSE file in the project root for full license text.
 
 import { useEffect, useRef } from "react";
-import { Bot, MessageSquareText, User2 } from "lucide-react";
+import { Bot, MessageSquareText } from "lucide-react";
 import { Button } from "../Button";
 import { EmptyState } from "../EmptyState";
 import { ToolCallCard } from "./ToolCallCard";
@@ -35,6 +35,10 @@ interface SettingsChatHistoryProps {
   onSkipAll: (messageId: string) => void;
 }
 
+// Settings-mode chat history — visual aligned with simple/SimpleChatHistory's
+// Ex Libris vocabulary: user messages 右对齐 accent-tinted card + § You eyebrow,
+// assistant messages 左对齐 surface card + § AI eyebrow + Bot icon. Tool calls
+// stay 内嵌 under the assistant message, rendered by ToolCallCard (unchanged).
 export function SettingsChatHistory({
   messages,
   mode,
@@ -63,7 +67,7 @@ export function SettingsChatHistory({
 
   if (messages.length === 0) {
     return (
-      <div className="flex h-full min-h-[240px] items-center justify-center rounded-[24px] border border-black/10 bg-surface/35 p-6 shadow-subtle dark:border-white/10">
+      <div className="flex h-full min-h-[240px] items-center justify-center px-4 py-8">
         <EmptyState
           compact={compact}
           icon={<MessageSquareText size={compact ? 28 : 40} />}
@@ -75,7 +79,7 @@ export function SettingsChatHistory({
   }
 
   return (
-      <div className={`space-y-4 overflow-y-auto ${compact ? "max-h-[360px] pr-1" : "h-full px-4 py-4 md:px-8 md:py-10"}`}>
+    <div className={`overflow-y-auto ${compact ? "max-h-[360px] space-y-3 pr-1" : "h-full space-y-4 px-4 py-4 md:px-8 md:py-10"}`}>
       {messages.map((message) => {
         const pendingToolCalls = (message.toolCalls || []).filter((card) => !isToolCallResolved(card.status));
         const confirmableToolCalls = pendingToolCalls.filter(
@@ -99,15 +103,36 @@ export function SettingsChatHistory({
               t
             )
         );
+        const isUser = message.role === "user";
         return (
           <div key={message.id} className="space-y-3">
-            <div className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}>
-              <div className={`max-w-full md:max-w-[90%] rounded-xl px-4 py-3 shadow-subtle ${message.role === "user" ? "bg-accent/10 text-text" : "bg-surface/60 text-text"}`}>
-                <div className="mb-2 flex items-center gap-2 text-xs text-text/50">
-                  {message.role === "user" ? <User2 size={14} /> : <Bot size={14} />}
-                  <span>{message.role === "user" ? t("settingsMode.userLabel") : t("settingsMode.assistantLabel")}</span>
+            {/* Ex Libris message bubble — no shadow, hairline border, mono eyebrow */}
+            <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
+              <div
+                className={
+                  isUser
+                    ? "max-w-[85%] rounded-sm border border-accent/40 bg-accent/8 px-4 py-3"
+                    : "max-w-[85%] rounded-sm border border-rule bg-surface px-4 py-3"
+                }
+              >
+                <div
+                  className={`mb-1 flex items-center gap-1 font-mono text-[9px] uppercase tracking-[0.18em] ${
+                    isUser ? "text-accent/80" : "text-gold-bright"
+                  }`}
+                >
+                  {!isUser && <Bot size={10} />}
+                  <span>
+                    {isUser
+                      ? t("settingsMode.userEyebrow", { defaultValue: "§ You" })
+                      : t("settingsMode.assistantEyebrow", { defaultValue: "§ AI" })}
+                  </span>
                 </div>
-                <p className="whitespace-pre-wrap text-sm leading-relaxed text-text/90">{message.content}</p>
+                <p
+                  className="whitespace-pre-wrap break-words font-serif text-text"
+                  style={{ fontSize: "var(--ff-body-fs, 14px)", lineHeight: "var(--ff-body-lh, 1.6)" }}
+                >
+                  {message.content}
+                </p>
               </div>
             </div>
 
