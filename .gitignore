@@ -60,11 +60,16 @@ credentials.json
 test_out*.txt
 *.log
 release/
-src-ui/android/
 .tmp-briefs/
+
+# === Android build artifacts ===
+# 让 src-ui/android/.gitignore 和 src-ui/android/app/.gitignore 自治。
+# 之前这里粗暴 ignore `src-ui/android/` 整个目录，导致 fork 时 res/ 模板资源
+# （mipmap/drawable/styles/file_paths）从未进 git，跨机 build 重复丢失。
 
 # === cbc / WorkBuddy CLI 工作产物 ===
 # 派 v4-pro 干活 / review 时的 task brief (.cbc-task-*-prompt.txt) 和
 # stdout 接管文件 (.cbc-task-*-output.txt / .cbc-review-*-output.txt)。
 # 本地工作产物，不入仓。
 .cbc-*
+.workbuddy/
