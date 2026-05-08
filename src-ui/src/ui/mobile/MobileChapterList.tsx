@@ -3,6 +3,7 @@
 // See LICENSE file in the project root for full license text.
 
 import { useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { BookOpen, ChevronRight, Pencil } from "lucide-react";
 import { Spinner } from "../shared/Spinner";
 import type { ChapterInfo } from "../../api/engine-client";
@@ -11,7 +12,7 @@ import { useTranslation } from "../../i18n/useAppTranslation";
 import { useFeedback } from "../../hooks/useFeedback";
 import { Button } from "../shared/Button";
 import { EmptyState } from "../shared/EmptyState";
-import { cn } from "../shared/utils";
+import { ListRow } from "../shared/ListRow";
 
 interface MobileChapterListProps {
   auPath: string;
@@ -26,6 +27,12 @@ interface MobileChapterListProps {
 
 function callNo(n: number): string {
   return String(n).padStart(2, "0");
+}
+
+function formatWordCount(n: number): string | null {
+  if (n <= 0) return null;
+  if (n >= 10000) return `${(n / 10000).toFixed(1)} 万字`;
+  return `${n} 字`;
 }
 
 export function MobileChapterList({
@@ -98,62 +105,73 @@ export function MobileChapterList({
         ) : (
           chapters.map((chapter) => {
             const isActive = selectedChapter === chapter.chapter_num;
+            const isEditing = editingNum === chapter.chapter_num;
+            const trimmedTitle = chapter.title?.trim() ?? "";
+            const trimmedContent = chapter.content?.trim() ?? "";
+            const wordCount = chapter.content?.length ?? 0;
+
+            // 选中优先 active; 未选中且无标题 → draft (草稿样式); 否则 default。
+            const variant: "default" | "active" | "draft" = isActive
+              ? "active"
+              : !trimmedTitle
+                ? "draft"
+                : "default";
+
+            // Title fallback 链:已编辑 input → trim 后标题 → 首句斜体占位 → "未命名章节" 字面量
+            let titleNode: ReactNode;
+            if (isEditing) {
+              titleNode = (
+                <input
+                  autoFocus
+                  value={editingValue}
+                  onChange={(e) => setEditingValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") { e.preventDefault(); void commitEdit(); }
+                    else if (e.key === "Escape") cancelEdit();
+                  }}
+                  onBlur={() => void commitEdit()}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full border-b border-accent/50 bg-transparent font-display text-[15px] font-medium text-text outline-none"
+                />
+              );
+            } else if (trimmedTitle) {
+              titleNode = trimmedTitle;
+            } else if (trimmedContent) {
+              titleNode = (
+                <em className="font-serif italic">{`"${trimmedContent.slice(0, 14)}…"`}</em>
+              );
+            } else {
+              titleNode = t("mobile.chapters.untitled");
+            }
+
+            const rightSlot = isEditing ? <></> : (
+              <div className="flex shrink-0 items-center gap-1">
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => startEditing(chapter, e)}
+                  className="rounded-full p-1.5 text-text/30 transition-colors active:bg-rule-soft"
+                >
+                  <Pencil size={14} />
+                </span>
+                <ChevronRight size={18} className="text-text/40" />
+              </div>
+            );
+
             return (
-              <button
+              <ListRow
                 key={chapter.chapter_num}
-                type="button"
+                callNo={`№ ${callNo(chapter.chapter_num)}`}
+                meta={formatWordCount(wordCount)}
+                title={titleNode}
+                variant={variant}
+                rightSlot={rightSlot}
+                ariaCurrent={isActive ? "page" : undefined}
                 onClick={() => {
                   if (editingNum === chapter.chapter_num) return;
                   onSelectChapter(chapter.chapter_num);
                 }}
-                className={cn(
-                  "flex w-full items-center justify-between rounded-r-sm border border-rule border-l-2 px-4 py-3.5 text-left transition-colors",
-                  isActive
-                    ? "border-l-gold-bright bg-accent/10 text-accent"
-                    : "border-l-gold bg-surface text-text hover:bg-rule-soft"
-                )}
-                aria-current={isActive ? "page" : undefined}
-              >
-                <div className="min-w-0 flex-1">
-                  <p className={cn(
-                    "font-mono text-[9px] uppercase tracking-[0.1em]",
-                    isActive ? "text-gold-bright" : "text-gold"
-                  )}>
-                    № {callNo(chapter.chapter_num)}
-                  </p>
-                  {editingNum === chapter.chapter_num ? (
-                    <input
-                      autoFocus
-                      value={editingValue}
-                      onChange={(e) => setEditingValue(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") { e.preventDefault(); void commitEdit(); }
-                        else if (e.key === "Escape") cancelEdit();
-                      }}
-                      onBlur={() => void commitEdit()}
-                      onClick={(e) => e.stopPropagation()}
-                      className="mt-1 w-full border-b border-accent/50 bg-transparent font-display text-base font-medium text-text outline-none"
-                    />
-                  ) : (
-                    <p className="mt-0.5 truncate font-display text-base font-medium text-current">
-                      {chapter.title?.trim() || t("mobile.chapters.untitled")}
-                    </p>
-                  )}
-                </div>
-                {editingNum !== chapter.chapter_num && (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <span
-                      role="button"
-                      tabIndex={0}
-                      onClick={(e) => startEditing(chapter, e)}
-                      className="rounded-full p-1.5 text-text/30 transition-colors active:bg-rule-soft"
-                    >
-                      <Pencil size={14} />
-                    </span>
-                    <ChevronRight size={18} className="text-text/40" />
-                  </div>
-                )}
-              </button>
+              />
             );
           })
         )}
