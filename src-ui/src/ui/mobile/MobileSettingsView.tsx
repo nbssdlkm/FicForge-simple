@@ -3,11 +3,12 @@
 // See LICENSE file in the project root for full license text.
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Sparkles } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import { getState } from "../../api/engine-client";
 import { useActiveRequestGuard } from "../../hooks/useActiveRequestGuard";
 import { AuLoreLayout } from "../library/AuLoreLayout";
+import { AiFab } from "../shared/AiFab";
 import { Button } from "../shared/Button";
 import { SettingsChatPanel } from "../shared/settings-chat/SettingsChatPanel";
 
@@ -47,16 +48,12 @@ export function MobileSettingsView({ auPath, currentChapter }: MobileSettingsVie
     <div className="relative h-full overflow-y-auto md:hidden">
       <AuLoreLayout key={`${auPath}:${refreshKey}`} auPath={auPath} />
 
-      <div className="pointer-events-none fixed inset-x-0 bottom-24 z-30 flex justify-end px-4 md:hidden">
-        <Button
-          tone="accent" fill="solid"
-          className="pointer-events-auto h-12 rounded-full px-5 shadow-strong"
-          onClick={() => setOverlayOpen(true)}
-        >
-          <Sparkles size={16} className="mr-2" />
-          {t("settingsMode.title")}
-        </Button>
-      </div>
+      <AiFab
+        onClick={() => setOverlayOpen(true)}
+        ariaLabel={t("settingsMode.title")}
+        hint={t("settingsMode.title")}
+        bottomOffset={96}
+      />
 
       {overlayOpen ? (
         <div className="fixed inset-0 z-50 flex flex-col bg-background md:hidden">

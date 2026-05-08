@@ -3,12 +3,13 @@
 // See LICENSE file in the project root for full license text.
 
 import { useState, useEffect, useCallback } from "react";
-import { ArrowLeft, FileText, Pencil, Eye, Trash2, Users, Globe2, Sparkles } from "lucide-react";
+import { ArrowLeft, FileText, Pencil, Eye, Trash2, Users, Globe2 } from "lucide-react";
 import { Spinner } from "../shared/Spinner";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import { getFandomDisplayInfo, listFandomFiles, readFandomFile, saveLore, deleteLore, type FandomFileEntry } from "../../api/engine-client";
 import { useActiveRequestGuard } from "../../hooks/useActiveRequestGuard";
 import { TrashPanel } from "../shared/TrashPanel";
+import { AiFab } from "../shared/AiFab";
 import { Button } from "../shared/Button";
 import { Input, Textarea } from "../shared/Input";
 import { Modal } from "../shared/Modal";
@@ -347,16 +348,11 @@ function MobileFandomViewInner({ fandomPath, onNavigate }: MobileFandomViewProps
       </Modal>
 
       {/* AI assistant floating button */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-end px-4 md:hidden">
-        <Button
-          tone="accent" fill="solid"
-          className="pointer-events-auto h-12 rounded-full px-5 shadow-strong"
-          onClick={() => setAiOverlayOpen(true)}
-        >
-          <Sparkles size={16} className="mr-2" />
-          {t("settingsMode.title")}
-        </Button>
-      </div>
+      <AiFab
+        onClick={() => setAiOverlayOpen(true)}
+        ariaLabel={t("settingsMode.title")}
+        hint={t("settingsMode.title")}
+      />
 
       {/* AI assistant overlay */}
       {aiOverlayOpen && (
