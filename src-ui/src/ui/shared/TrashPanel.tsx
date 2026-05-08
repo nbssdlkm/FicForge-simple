@@ -27,6 +27,14 @@ type TrashPanelProps = {
   onRestore?: (entry: TrashEntry) => Promise<void> | void;
   refreshToken?: number;
   disabled?: boolean;
+  /**
+   * "inline" (default): collapsable inline section (current behavior, used on
+   * desktop wide views where vertical space is plentiful).
+   * "modal": small outline button trigger that opens a Modal — used in mobile
+   * settings where the inline panel takes up too much page real estate even
+   * when collapsed (用户反馈: 占了半页).
+   */
+  displayAs?: "inline" | "modal";
 };
 
 function sortEntries(entries: TrashEntry[]): TrashEntry[] {
@@ -83,7 +91,7 @@ function getEntryLabel(entry: TrashEntry): string {
   return entry.entity_name || entry.original_path.split("/").pop() || entry.original_path;
 }
 
-export function TrashPanel({ scope, path, onRestore, refreshToken = 0, disabled = false }: TrashPanelProps) {
+export function TrashPanel({ scope, path, onRestore, refreshToken = 0, disabled = false, displayAs = "inline" }: TrashPanelProps) {
   const { t, i18n } = useTranslation();
   const { showError, showSuccess } = useFeedback();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -208,109 +216,145 @@ export function TrashPanel({ scope, path, onRestore, refreshToken = 0, disabled 
     }
   };
 
-  return (
-    <>
-      <div className="shrink-0 border-t border-black/10 bg-surface/80 dark:border-white/10">
-        <button
-          type="button"
-          className="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-medium text-text/90 transition-colors hover:bg-black/5 dark:hover:bg-white/5"
-          onClick={() => setIsExpanded((current) => !current)}
-          disabled={disabled}
-        >
-          <span className="flex items-center gap-2">
-            {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            <Trash2 size={14} className="text-text/50" />
-            <span>{t("trash.title")}</span>
-            <span className="text-text/50">{t("trash.count", { count: entries.length })}</span>
-          </span>
-          {loading && <Spinner size="sm" className="text-accent" />}
-        </button>
-
-        {isExpanded && (
-          <div className="space-y-3 border-t border-black/10 px-4 py-4 dark:border-white/10">
-            {loading ? (
-              <div className="flex justify-center py-6">
-                <Spinner size="md" className="text-accent" />
-              </div>
-            ) : entries.length === 0 ? (
-              <EmptyState
-                compact
-                icon={<Trash2 size={28} />}
-                title={t("emptyState.trash.title")}
-                description={t("emptyState.trash.description")}
-              />
-            ) : (
-              <>
-                {entries.map((entry) => {
-                  const expiresInDays = getDaysUntilExpiry(entry.expires_at);
-                  const isBusy = pendingId === entry.trash_id || isClearingAll;
-                  return (
-                    <div
-                      key={entry.trash_id}
-                      className="rounded-lg border border-black/10 bg-background/60 p-3 shadow-subtle dark:border-white/10"
-                    >
-                      <div className="flex items-start gap-3">
-                        <div className="mt-0.5 text-text/50">
-                          {isDirectoryEntry(entry) ? <FolderOpen size={16} /> : <FileText size={16} />}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-medium text-text">
-                            {getEntryLabel(entry)}
-                          </div>
-                          <div
-                            className="mt-1 text-xs text-text/50"
-                            title={formatAbsoluteTime(entry.deleted_at, timeLocale)}
-                          >
-                            {t("trash.deletedAt", { time: formatRelativeTime(entry.deleted_at, timeLocale) })}
-                          </div>
-                          <div
-                            className="text-xs text-text/50"
-                            title={formatAbsoluteTime(entry.expires_at, timeLocale)}
-                          >
-                            {expiresInDays === null
-                              ? t("trash.expired")
-                              : expiresInDays > 0
-                                ? t("trash.expiresIn", { days: expiresInDays })
-                                : t("trash.expired")}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="mt-3 flex justify-end gap-2">
-                        <Button
-                          tone="neutral" fill="outline"
-                          size="sm"
-                          onClick={() => { void handleRestore(entry); }}
-                          disabled={isBusy || disabled}
-                        >
-                          {pendingId === entry.trash_id ? <Spinner size="sm" /> : t("trash.restore")}
-                        </Button>
-                        <Button
-                          tone="destructive" fill="plain"
-                          size="sm"
-                          onClick={() => setDeleteTarget(entry)}
-                          disabled={isBusy || disabled}
-                        >
-                          {t("trash.permanentDelete")}
-                        </Button>
-                      </div>
+  // Entries list — shared between inline panel and modal popup.
+  const entriesListContent = (
+    <div className="space-y-3">
+      {loading ? (
+        <div className="flex justify-center py-6">
+          <Spinner size="md" className="text-accent" />
+        </div>
+      ) : entries.length === 0 ? (
+        <EmptyState
+          compact
+          icon={<Trash2 size={28} />}
+          title={t("emptyState.trash.title")}
+          description={t("emptyState.trash.description")}
+        />
+      ) : (
+        <>
+          {entries.map((entry) => {
+            const expiresInDays = getDaysUntilExpiry(entry.expires_at);
+            const isBusy = pendingId === entry.trash_id || isClearingAll;
+            return (
+              <div
+                key={entry.trash_id}
+                className="rounded-lg border border-black/10 bg-background/60 p-3 shadow-subtle dark:border-white/10"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="mt-0.5 text-text/50">
+                    {isDirectoryEntry(entry) ? <FolderOpen size={16} /> : <FileText size={16} />}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-text">
+                      {getEntryLabel(entry)}
                     </div>
-                  );
-                })}
-                <div className="flex justify-end pt-1">
+                    <div
+                      className="mt-1 text-xs text-text/50"
+                      title={formatAbsoluteTime(entry.deleted_at, timeLocale)}
+                    >
+                      {t("trash.deletedAt", { time: formatRelativeTime(entry.deleted_at, timeLocale) })}
+                    </div>
+                    <div
+                      className="text-xs text-text/50"
+                      title={formatAbsoluteTime(entry.expires_at, timeLocale)}
+                    >
+                      {expiresInDays === null
+                        ? t("trash.expired")
+                        : expiresInDays > 0
+                          ? t("trash.expiresIn", { days: expiresInDays })
+                          : t("trash.expired")}
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-3 flex justify-end gap-2">
+                  <Button
+                    tone="neutral" fill="outline"
+                    size="sm"
+                    onClick={() => { void handleRestore(entry); }}
+                    disabled={isBusy || disabled}
+                  >
+                    {pendingId === entry.trash_id ? <Spinner size="sm" /> : t("trash.restore")}
+                  </Button>
                   <Button
                     tone="destructive" fill="plain"
                     size="sm"
-                    onClick={() => setClearAllOpen(true)}
-                    disabled={isClearingAll || disabled}
+                    onClick={() => setDeleteTarget(entry)}
+                    disabled={isBusy || disabled}
                   >
-                    {isClearingAll ? <Spinner size="sm" /> : t("trash.clearAll")}
+                    {t("trash.permanentDelete")}
                   </Button>
                 </div>
-              </>
-            )}
+              </div>
+            );
+          })}
+          <div className="flex justify-end pt-1">
+            <Button
+              tone="destructive" fill="plain"
+              size="sm"
+              onClick={() => setClearAllOpen(true)}
+              disabled={isClearingAll || disabled}
+            >
+              {isClearingAll ? <Spinner size="sm" /> : t("trash.clearAll")}
+            </Button>
           </div>
-        )}
-      </div>
+        </>
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      {displayAs === "modal" ? (
+        <>
+          <Button
+            tone="neutral"
+            fill="outline"
+            size="sm"
+            onClick={() => setIsExpanded(true)}
+            disabled={disabled}
+          >
+            <Trash2 size={14} className="mr-1.5" />
+            <span>{t("trash.title")}</span>
+            {entries.length > 0 && (
+              <span className="ml-1.5 font-mono text-[10px] tracking-[0.04em] text-ink-faint">
+                {entries.length}
+              </span>
+            )}
+            {loading && <Spinner size="sm" className="ml-1.5" />}
+          </Button>
+
+          <Modal
+            isOpen={isExpanded}
+            onClose={() => setIsExpanded(false)}
+            title={t("trash.title")}
+          >
+            {entriesListContent}
+          </Modal>
+        </>
+      ) : (
+        <div className="shrink-0 border-t border-black/10 bg-surface/80 dark:border-white/10">
+          <button
+            type="button"
+            className="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-medium text-text/90 transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+            onClick={() => setIsExpanded((current) => !current)}
+            disabled={disabled}
+          >
+            <span className="flex items-center gap-2">
+              {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <Trash2 size={14} className="text-text/50" />
+              <span>{t("trash.title")}</span>
+              <span className="text-text/50">{t("trash.count", { count: entries.length })}</span>
+            </span>
+            {loading && <Spinner size="sm" className="text-accent" />}
+          </button>
+
+          {isExpanded && (
+            <div className="border-t border-black/10 px-4 py-4 dark:border-white/10">
+              {entriesListContent}
+            </div>
+          )}
+        </div>
+      )}
 
       <Modal
         isOpen={deleteTarget !== null}

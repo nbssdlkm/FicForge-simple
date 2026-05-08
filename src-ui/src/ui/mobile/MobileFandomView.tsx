@@ -325,7 +325,7 @@ function MobileFandomViewInner({ fandomPath, onNavigate }: MobileFandomViewProps
           </div>
         )}
 
-        <TrashPanel scope="fandom" path={fandomPath} />
+        <TrashPanel scope="fandom" path={fandomPath} displayAs="modal" />
       </div>
 
       {/* Create modal */}

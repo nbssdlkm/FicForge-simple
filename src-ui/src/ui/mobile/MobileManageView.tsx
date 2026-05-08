@@ -54,7 +54,7 @@ export function MobileManageView({
             <AuSettingsLayout auPath={auPath} />
             <div className="px-4 pb-28">
               <div className="overflow-hidden rounded-sm border border-rule bg-surface">
-                <TrashPanel scope="au" path={auPath} />
+                <TrashPanel scope="au" path={auPath} displayAs="modal" />
               </div>
             </div>
           </div>

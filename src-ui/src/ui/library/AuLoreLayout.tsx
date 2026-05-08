@@ -705,8 +705,8 @@ export const AuLoreLayout = ({ auPath }: { auPath: string }) => {
                   );
                 })}
 
-                <div className="overflow-hidden rounded-xl border border-black/10 bg-surface/35 dark:border-white/10">
-                  <TrashPanel scope="au" path={auPath} onRestore={handleTrashRestore} refreshToken={trashRefreshToken} />
+                <div className="flex justify-end">
+                  <TrashPanel scope="au" path={auPath} onRestore={handleTrashRestore} refreshToken={trashRefreshToken} displayAs="modal" />
                 </div>
               </div>
             )}
