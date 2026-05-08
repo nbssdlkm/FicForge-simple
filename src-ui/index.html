@@ -8,24 +8,22 @@
     <link rel="icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
 
-    <!-- 内置字体（Phase 3）：HTML 原生加载，零 JS 开销 -->
+    <!-- 内置字体（Phase 3 + mobile-exlibris-r2）：HTML 原生加载，零 JS 开销 -->
     <!-- Source Serif 4 variable (Latin, 单文件 ~50KB)：首屏预加载防 FOUC -->
     <link rel="preload" href="/fonts/source-serif-4.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- EB Garamond italic variable (Latin, 单文件 ~42KB)：Ex Libris display 字体（brand seal / 章节标题 / 抽屉 EN 名），自托管消除 CDN 依赖 -->
+    <link rel="preload" href="/fonts/eb-garamond-italic.woff2" as="font" type="font/woff2" crossorigin />
     <!-- LXGW WenKai Screen (CJK, 244 subset 按 unicode-range 懒加载，首屏仅 ~60KB) -->
     <link rel="stylesheet" href="/fonts/lxgw-wenkai-screen/result.css" />
     <!--
-      EB Garamond Italic 400/500 — Ex Libris display font (brand seal / chapter heading / drawer EN name).
-      TODO: bundle into public/fonts/ 同 Source Serif 4 模式以消除 CDN 依赖（离线场景）。
-      暂时从 Google Fonts CDN 加载，未联网时浏览器自动 fallback 到 --font-display 链中的 Source Serif 4。
+      Inter (Latin UI font, 400/500/600 weights) — 暂仍从 Google Fonts CDN 加载。
+      Inter bundle 留 backlog（同 EB Garamond 流程，但需 subset 工具）；
+      未联网时浏览器自动 fallback 到 system-ui sans-serif。
+      中文由浏览器自动 fallback 到系统 CJK 字体（Windows = 微软雅黑，macOS = PingFang SC）。
     -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <!--
-      Inter (Latin UI font, 400/500/600 weights) + EB Garamond italic (display).
-      Inter 是 UI 英文字体；中文由浏览器自动 fallback 到系统 CJK 字体
-      （Windows = 微软雅黑，macOS = PingFang SC）—— Inter 本身没有中文字形。
-    -->
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=EB+Garamond:ital,wght@1,400;1,500&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
 
     <title>FicForge</title>
   </head>

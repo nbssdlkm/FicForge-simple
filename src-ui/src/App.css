@@ -3,9 +3,12 @@
 @tailwind utilities;
 
 /*
- * 内置字体声明（Phase 3）
+ * 内置字体声明（Phase 3 + mobile-exlibris-r2）
  *
  * Source Serif 4：单文件 variable font（wght 200-900），来自 @fontsource-variable。
+ * EB Garamond Italic：单文件 variable italic font（wght 400-500），来自
+ *   @fontsource-variable/eb-garamond@5；用于 Ex Libris display（brand seal /
+ *   章节标题 / 抽屉 EN 名 / 占位首句）。自托管消除 Google Fonts CDN 依赖。
  * LXGW WenKai Screen 的 @font-face 声明走 /fonts/lxgw-wenkai-screen/result.css
  * （见 index.html 的 <link rel="stylesheet">），包含 244 个 unicode-range 分包，
  * 浏览器按需加载。
@@ -15,6 +18,13 @@
   src: url("/fonts/source-serif-4.woff2") format("woff2-variations");
   font-weight: 200 900;
   font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "EB Garamond";
+  src: url("/fonts/eb-garamond-italic.woff2") format("woff2-variations");
+  font-weight: 400 500;
+  font-style: italic;
   font-display: swap;
 }
 
