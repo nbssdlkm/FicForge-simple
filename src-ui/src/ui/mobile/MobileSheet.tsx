@@ -41,7 +41,12 @@ export function MobileSheet({
   // new stacking context — without portal the z-50 sheet gets clipped to the
   // header's painted region instead of covering the viewport).
   const sheet = (
-    <div className="fixed inset-0 z-50 md:hidden">
+    <div
+      className="fixed inset-0 z-50 md:hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label={typeof title === "string" ? title : undefined}
+    >
       <button
         type="button"
         className="absolute inset-0 bg-black/50 backdrop-blur-sm"

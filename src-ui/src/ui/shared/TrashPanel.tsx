@@ -137,10 +137,15 @@ export function TrashPanel({ scope, path, onRestore, refreshToken = 0, disabled 
     }
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- loadEntries reads
+  // path/scope which are in deps; t/showError/requestGuard are stable across
+  // renders. Adding loadEntries to deps would require useCallback wrapping
+  // and gain nothing, since the closure captures the same path/scope.
   useEffect(() => {
     void loadEntries();
   }, [path, refreshToken, scope]);
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- same rationale.
   useEffect(() => {
     if (!isExpanded) return;
     void loadEntries();
@@ -324,7 +329,11 @@ export function TrashPanel({ scope, path, onRestore, refreshToken = 0, disabled 
             type="button"
             onClick={() => setIsExpanded(true)}
             disabled={disabled}
-            aria-label={t("trash.title")}
+            aria-label={
+              entries.length > 0
+                ? `${t("trash.title")} (${entries.length})`
+                : t("trash.title")
+            }
             title={t("trash.title")}
             className="relative inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted transition-colors hover:bg-rule-soft hover:text-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gold-bright disabled:opacity-30 disabled:hover:bg-transparent"
           >

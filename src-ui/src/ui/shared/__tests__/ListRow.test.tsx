@@ -53,7 +53,7 @@ describe("ListRow — default variant", () => {
 
 describe("ListRow — active variant", () => {
   test("active 容器 — border-l-gold-bright + bg-accent/10 + text-accent", () => {
-    const { container } = render(<ListRow title="Active" variant="active" />);
+    const { container } = render(<ListRow title="Active" variant="active" onClick={() => {}} />);
     const button = container.querySelector("button");
     expect(button?.className).toContain("border-l-gold-bright");
     expect(button?.className).toContain("bg-accent/10");
@@ -65,9 +65,9 @@ describe("ListRow — active variant", () => {
     expect(screen.getByText("№ 01").className).toContain("text-gold-bright");
   });
 
-  test("aria-current='page' 透传给 button", () => {
+  test("aria-current='page' 透传给 button (有 onClick)", () => {
     render(
-      <ListRow title="Active" variant="active" ariaCurrent="page" />,
+      <ListRow title="Active" variant="active" ariaCurrent="page" onClick={() => {}} />,
     );
     expect(screen.getByRole("button")).toHaveAttribute("aria-current", "page");
   });
@@ -75,7 +75,7 @@ describe("ListRow — active variant", () => {
 
 describe("ListRow — draft variant", () => {
   test("draft 容器 — border-l-gold/40 + bg-surface/50 + text-ink-muted", () => {
-    const { container } = render(<ListRow title="Draft" variant="draft" />);
+    const { container } = render(<ListRow title="Draft" variant="draft" onClick={() => {}} />);
     const button = container.querySelector("button");
     expect(button?.className).toContain("border-l-gold/40");
     expect(button?.className).toContain("bg-surface/50");
@@ -123,7 +123,37 @@ describe("ListRow — interaction", () => {
   });
 
   test("ariaLabel 透传 button", () => {
-    render(<ListRow title="X" ariaLabel="第一章" />);
+    render(<ListRow title="X" ariaLabel="第一章" onClick={() => {}} />);
     expect(screen.getByLabelText("第一章")).toBeInTheDocument();
+  });
+});
+
+describe("ListRow — element type conditional (a11y)", () => {
+  test("有 onClick → 渲染 <button>", () => {
+    const { container } = render(<ListRow title="X" onClick={() => {}} />);
+    expect(container.querySelector("button")).not.toBeNull();
+    expect(container.querySelector("[role='listitem']")).toBeNull();
+  });
+
+  test("无 onClick → 渲染 <div role='listitem'> (display-only, 不 announce 'button')", () => {
+    const { container } = render(<ListRow title="X" />);
+    expect(container.querySelector("button")).toBeNull();
+    const div = container.querySelector("[role='listitem']");
+    expect(div).not.toBeNull();
+    expect(div?.tagName).toBe("DIV");
+  });
+
+  test("无 onClick 时仍正确渲染 callNo / meta / subtitle", () => {
+    render(
+      <ListRow
+        title="Foo"
+        callNo="№ 01"
+        meta="2,400 字"
+        subtitle="首句…"
+      />,
+    );
+    expect(screen.getByText("№ 01")).toBeInTheDocument();
+    expect(screen.getByText("2,400 字")).toBeInTheDocument();
+    expect(screen.getByText("首句…")).toBeInTheDocument();
   });
 });

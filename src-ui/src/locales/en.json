@@ -246,6 +246,8 @@
   },
   "settingsMode": {
     "title": "AI Settings Assistant",
+    "userEyebrow": "§ You",
+    "assistantEyebrow": "§ AI",
     "tabWrite": "Write",
     "tabSettings": "Edit Lore",
     "placeholder": "Describe the lore changes you want… (due to model limitations, create one file per message for best results)",
@@ -860,6 +862,8 @@
   },
   "trash": {
     "title": "Trash",
+    "typeDirectory": "DIR",
+    "typeFile": "FILE",
     "count": "({{count}})",
     "deletedAt": "Deleted {{time}}",
     "expiresIn": "Auto-deleted in {{days}} days",

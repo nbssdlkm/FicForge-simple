@@ -194,7 +194,6 @@ function AuWorkspaceLayoutInner({ activeTab, auPath, onNavigate }: Props) {
         auName={auName}
         chapters={chapters}
         loadingChapters={loadingChapters}
-        currentChapter={currentChapter}
         selectedChapter={viewingChapter}
         onNavigate={onNavigate}
         onSelectChapter={setViewingChapter}

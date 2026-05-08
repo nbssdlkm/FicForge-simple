@@ -42,7 +42,7 @@ export function AiFab({ onClick, ariaLabel, hint, icon, bottomOffset = 24 }: AiF
           onClick={onClick}
           aria-label={ariaLabel}
           className="pointer-events-auto inline-flex h-14 w-14 items-center justify-center rounded-full bg-drawer text-inv-text"
-          style={{ boxShadow: "inset 0 0 0 2px var(--color-gold-bright), 0 8px 20px rgba(26,46,32,0.3)" }}
+          style={{ boxShadow: "inset 0 0 0 2px var(--color-gold-bright), 0 8px 20px rgba(var(--color-text-rgb), 0.3)" }}
         >
           {icon ?? <Sparkles size={22} />}
         </button>

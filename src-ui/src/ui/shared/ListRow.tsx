@@ -66,17 +66,12 @@ export function ListRow({
   ariaCurrent,
 }: ListRowProps) {
   const v = VARIANTS[variant];
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={ariaLabel}
-      aria-current={ariaCurrent}
-      className={cn(
-        "flex w-full items-center justify-between rounded-r-sm border border-rule border-l-2 px-4 py-3.5 text-left transition-colors",
-        v.container,
-      )}
-    >
+  const containerClassName = cn(
+    "flex w-full items-center justify-between rounded-r-sm border border-rule border-l-2 px-4 py-3.5 text-left transition-colors",
+    v.container,
+  );
+  const inner = (
+    <>
       <div className="min-w-0 flex-1">
         {(callNo || meta) && (
           <div className="flex items-baseline justify-between font-mono text-[9px] uppercase tracking-[0.14em]">
@@ -94,6 +89,33 @@ export function ListRow({
         )}
       </div>
       {rightSlot ?? <ChevronRight size={16} className="ml-3 shrink-0 text-text/35" />}
-    </button>
+    </>
+  );
+
+  // Render as <button> when interactive (onClick provided), else as
+  // <div role="listitem"> for display-only — avoids screen readers
+  // announcing "button" when nothing happens on click.
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={ariaLabel}
+        aria-current={ariaCurrent}
+        className={containerClassName}
+      >
+        {inner}
+      </button>
+    );
+  }
+  return (
+    <div
+      role="listitem"
+      aria-label={ariaLabel}
+      aria-current={ariaCurrent}
+      className={containerClassName}
+    >
+      {inner}
+    </div>
   );
 }

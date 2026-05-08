@@ -26,7 +26,6 @@ interface MobileLayoutProps {
   auName: string;
   chapters: ChapterInfo[];
   loadingChapters: boolean;
-  currentChapter: number;
   selectedChapter: number | null;
   onNavigate: (page: string, path?: string) => void;
   onSelectChapter: (chapterNum: number) => void;
@@ -52,7 +51,6 @@ export function MobileLayout({
   auName,
   chapters,
   loadingChapters,
-  currentChapter,
   selectedChapter,
   onNavigate,
   onSelectChapter,

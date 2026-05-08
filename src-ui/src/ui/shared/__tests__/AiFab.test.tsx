@@ -19,12 +19,13 @@ describe("AiFab — Ex Libris drawer + gold ring 圆形", () => {
     expect(button?.querySelector("svg")).not.toBeNull();
   });
 
-  test("inset gold ring + 外阴影通过 inline boxShadow 实现", () => {
+  test("inset gold ring + 外阴影通过 inline boxShadow 实现 (token 化)", () => {
     const { container } = render(<AiFab onClick={() => {}} ariaLabel="AI" />);
     const button = container.querySelector("button") as HTMLButtonElement;
     expect(button.style.boxShadow).toContain("inset");
     expect(button.style.boxShadow).toContain("--color-gold-bright");
-    expect(button.style.boxShadow).toContain("rgba(26,46,32,0.3)");
+    // shadow color 用 --color-text-rgb token, dark/light theme 自动跟随 text 色
+    expect(button.style.boxShadow).toContain("--color-text-rgb");
   });
 
   test("点击触发 onClick", () => {
