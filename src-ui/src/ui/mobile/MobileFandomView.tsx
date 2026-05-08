@@ -13,9 +13,9 @@ import { Button } from "../shared/Button";
 import { Input, Textarea } from "../shared/Input";
 import { Modal } from "../shared/Modal";
 import { EmptyState } from "../shared/EmptyState";
+import { SegmentedTabs } from "../shared/SegmentedTabs";
 import { SettingsMarkdown } from "../shared/SettingsMarkdown";
 import { SettingsChatPanel } from "../shared/settings-chat/SettingsChatPanel";
-import { cn } from "../shared/utils";
 import { FeedbackProvider, useFeedback } from "../../hooks/useFeedback";
 
 interface MobileFandomViewProps {
@@ -201,21 +201,15 @@ function MobileFandomViewInner({ fandomPath, onNavigate }: MobileFandomViewProps
         </header>
 
         {/* Edit/Preview toggle */}
-        <div className="flex gap-2 border-b border-black/5 px-4 py-2 dark:border-white/5">
-          <button
-            type="button"
-            className={cn("flex items-center gap-1 rounded-lg px-3 py-2 text-sm", !previewMode ? "bg-accent text-inv-text" : "text-text/50")}
-            onClick={() => setPreviewMode(false)}
-          >
-            <Pencil size={14} /> {t("common.actions.edit")}
-          </button>
-          <button
-            type="button"
-            className={cn("flex items-center gap-1 rounded-lg px-3 py-2 text-sm", previewMode ? "bg-accent text-inv-text" : "text-text/50")}
-            onClick={() => setPreviewMode(true)}
-          >
-            <Eye size={14} /> {t("common.actions.preview")}
-          </button>
+        <div className="border-b border-black/5 px-4 py-2 dark:border-white/5">
+          <SegmentedTabs<"edit" | "preview">
+            items={[
+              { id: "edit", label: t("common.actions.edit"), icon: Pencil },
+              { id: "preview", label: t("common.actions.preview"), icon: Eye },
+            ]}
+            activeKey={previewMode ? "preview" : "edit"}
+            onChange={(id) => setPreviewMode(id === "preview")}
+          />
         </div>
 
         {/* Content */}
@@ -275,27 +269,14 @@ function MobileFandomViewInner({ fandomPath, onNavigate }: MobileFandomViewProps
 
       {/* Category tabs */}
       <div className="border-b border-rule/60 px-4 pt-3">
-        <div className="inline-flex w-full rounded-sm border border-rule bg-background/60 p-1">
-          {(["core_characters", "core_worldbuilding"] as const).map((cat) => {
-            const Icon = cat === "core_characters" ? Users : Globe2;
-            const label = cat === "core_characters" ? t("fandomLore.category.characters") : t("fandomLore.category.worldbuilding");
-            const count = cat === "core_characters" ? characterFiles.length : worldbuildingFiles.length;
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setCategory(cat)}
-                className={cn(
-                  "flex min-h-[44px] flex-1 items-center justify-center rounded-[3px] text-sm font-medium transition-colors",
-                  category === cat ? "bg-accent text-inv-text" : "text-text/55 hover:bg-rule-soft",
-                )}
-              >
-                <Icon size={15} className="mr-2" />
-                {label} ({count})
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedTabs<FandomCategory>
+          items={[
+            { id: "core_characters", label: t("fandomLore.category.characters"), icon: Users, count: characterFiles.length },
+            { id: "core_worldbuilding", label: t("fandomLore.category.worldbuilding"), icon: Globe2, count: worldbuildingFiles.length },
+          ]}
+          activeKey={category}
+          onChange={setCategory}
+        />
       </div>
 
       {/* File list */}

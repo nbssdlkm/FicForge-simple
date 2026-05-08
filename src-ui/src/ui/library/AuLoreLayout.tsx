@@ -8,6 +8,7 @@ import { useActiveRequestGuard, type GuardToken } from '../../hooks/useActiveReq
 import { Button } from '../shared/Button';
 import { Input, Textarea } from '../shared/Input';
 import { EmptyState } from '../shared/EmptyState';
+import { SegmentedTabs } from '../shared/SegmentedTabs';
 import { TrashPanel } from '../shared/TrashPanel';
 import type { TrashEntry } from '../../api/engine-client';
 import { Search, Plus, FileText, ChevronDown, ChevronRight, Folder, Trash2, Download, Pin, Eye, Pencil } from 'lucide-react';
@@ -619,23 +620,27 @@ export const AuLoreLayout = ({ auPath }: { auPath: string }) => {
             </div>
 
             {selectedFile ? (
-              <div className="mt-3 inline-flex rounded-md border border-black/10 bg-surface/60 p-0.5 dark:border-white/10">
-                <button className={`flex min-h-[44px] items-center gap-1 rounded px-3 py-2 text-sm ${!previewMode ? 'bg-accent text-inv-text' : 'text-text/70 hover:text-text'}`} onClick={() => setPreviewMode(false)}>
-                  <Pencil size={12} /> {t('common.actions.edit')}
-                </button>
-                <button className={`flex min-h-[44px] items-center gap-1 rounded px-3 py-2 text-sm ${previewMode ? 'bg-accent text-inv-text' : 'text-text/70 hover:text-text'}`} onClick={() => setPreviewMode(true)}>
-                  <Eye size={12} /> {t('common.actions.preview')}
-                </button>
+              <div className="mt-3">
+                <SegmentedTabs<'edit' | 'preview'>
+                  items={[
+                    { id: 'edit', label: t('common.actions.edit'), icon: Pencil },
+                    { id: 'preview', label: t('common.actions.preview'), icon: Eye },
+                  ]}
+                  activeKey={previewMode ? 'preview' : 'edit'}
+                  onChange={(id) => setPreviewMode(id === 'preview')}
+                />
               </div>
             ) : (
               <>
-                <div className="mt-4 inline-flex w-full rounded-xl border border-black/10 bg-background/70 p-1 dark:border-white/10">
-                  <button type="button" onClick={() => setSelectedCategory('characters')} className={`flex min-h-[44px] flex-1 items-center justify-center rounded-xl text-sm font-medium transition-colors ${selectedCategory === 'characters' ? 'bg-accent text-inv-text' : 'text-text/50'}`}>
-                    {t('common.labels.characters')}
-                  </button>
-                  <button type="button" onClick={() => setSelectedCategory('worldbuilding')} className={`flex min-h-[44px] flex-1 items-center justify-center rounded-xl text-sm font-medium transition-colors ${selectedCategory === 'worldbuilding' ? 'bg-accent text-inv-text' : 'text-text/50'}`}>
-                    {t('common.labels.worldbuilding')}
-                  </button>
+                <div className="mt-4">
+                  <SegmentedTabs<'characters' | 'worldbuilding'>
+                    items={[
+                      { id: 'characters', label: t('common.labels.characters') },
+                      { id: 'worldbuilding', label: t('common.labels.worldbuilding') },
+                    ]}
+                    activeKey={selectedCategory}
+                    onChange={setSelectedCategory}
+                  />
                 </div>
                 <div className="relative mt-3">
                   <Search className="absolute left-3 top-3 text-text/50" size={16} />

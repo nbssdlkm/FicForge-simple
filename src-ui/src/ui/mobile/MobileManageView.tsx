@@ -7,8 +7,8 @@ import { SlidersHorizontal, Trash2 } from "lucide-react";
 import { useTranslation } from "../../i18n/useAppTranslation";
 import { FactsLayout } from "../facts/FactsLayout";
 import { AuSettingsLayout } from "../settings/AuSettingsLayout";
+import { SegmentedTabs } from "../shared/SegmentedTabs";
 import { TrashPanel } from "../shared/TrashPanel";
-import { cn } from "../shared/utils";
 
 type ManageSection = "facts" | "project";
 
@@ -34,24 +34,15 @@ export function MobileManageView({
   return (
     <section className="flex h-full flex-col overflow-y-auto bg-background md:hidden">
       <header className="safe-area-top border-b border-rule bg-surface/85 px-4 py-4 backdrop-blur">
-        <div className="mt-2 inline-flex w-full rounded-sm border border-rule bg-background/60 p-1">
-          {[
-            { id: "facts", label: t("facts.title"), Icon: SlidersHorizontal },
-            { id: "project", label: t("workspace.projectSection"), Icon: Trash2 },
-          ].map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setSection(id as ManageSection)}
-              className={cn(
-                "flex min-h-[44px] flex-1 items-center justify-center rounded-[3px] text-sm font-medium transition-colors",
-                section === id ? "bg-accent text-inv-text" : "text-text/55 hover:bg-rule-soft"
-              )}
-            >
-              <Icon size={15} className="mr-2" />
-              {label}
-            </button>
-          ))}
+        <div className="mt-2">
+          <SegmentedTabs<ManageSection>
+            items={[
+              { id: "facts", label: t("facts.title"), icon: SlidersHorizontal },
+              { id: "project", label: t("workspace.projectSection"), icon: Trash2 },
+            ]}
+            activeKey={section}
+            onChange={setSection}
+          />
         </div>
       </header>
 
