@@ -2,89 +2,19 @@
 // Licensed under the GNU Affero General Public License v3.0.
 // See LICENSE file in the project root for full license text.
 
-import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft } from "lucide-react";
-import { useTranslation } from "../../i18n/useAppTranslation";
-import { getState } from "../../api/engine-client";
-import { useActiveRequestGuard } from "../../hooks/useActiveRequestGuard";
 import { AuLoreLayout } from "../library/AuLoreLayout";
-import { AiFab } from "../shared/AiFab";
-import { Button } from "../shared/Button";
-import { SettingsChatPanel } from "../shared/settings-chat/SettingsChatPanel";
-
-function deriveFandomPath(auPath: string): string {
-  return auPath.replace(/\/aus\/[^/]+$/, "");
-}
 
 interface MobileSettingsViewProps {
   auPath: string;
-  currentChapter: number;
 }
 
-export function MobileSettingsView({ auPath, currentChapter }: MobileSettingsViewProps) {
-  const { t } = useTranslation();
-  const [overlayOpen, setOverlayOpen] = useState(false);
-  const [refreshKey, setRefreshKey] = useState(0);
-  const [resolvedCurrentChapter, setResolvedCurrentChapter] = useState(currentChapter);
-  const loadGuard = useActiveRequestGuard(auPath);
-  const fandomPath = useMemo(() => deriveFandomPath(auPath), [auPath]);
-
-  useEffect(() => {
-    setResolvedCurrentChapter(currentChapter);
-  }, [currentChapter]);
-
-  useEffect(() => {
-    const token = loadGuard.start();
-    getState(auPath).then((state) => {
-      if (loadGuard.isStale(token)) return;
-      setResolvedCurrentChapter(state?.current_chapter || 1);
-    }).catch(() => {
-      if (loadGuard.isStale(token)) return;
-      setResolvedCurrentChapter(currentChapter || 1);
-    });
-  }, [auPath, currentChapter, overlayOpen]);
-
+// AU-level lore management. The AI settings-mode FAB was removed (用户反馈:
+// AU 级 AI 设定助手不必要 — fandom 级 FAB 在 MobileFandomView 保留即可)。
+// 这页现在是 AuLoreLayout 的纯 mobile wrapper。
+export function MobileSettingsView({ auPath }: MobileSettingsViewProps) {
   return (
     <div className="relative h-full overflow-y-auto md:hidden">
-      <AuLoreLayout key={`${auPath}:${refreshKey}`} auPath={auPath} />
-
-      <AiFab
-        onClick={() => setOverlayOpen(true)}
-        ariaLabel={t("settingsMode.title")}
-        hint={t("settingsMode.title")}
-        bottomOffset={96}
-      />
-
-      {overlayOpen ? (
-        <div className="fixed inset-0 z-50 flex flex-col bg-background md:hidden">
-          <header className="safe-area-top flex items-center justify-between border-b border-rule bg-surface/95 px-4 py-3 backdrop-blur">
-            <Button
-              tone="neutral" fill="plain"
-              size="sm"
-              className="h-11 px-3"
-              onClick={() => setOverlayOpen(false)}
-            >
-              <ArrowLeft size={16} className="mr-2" />
-              {t("common.actions.back")}
-            </Button>
-            <h2 className="font-display text-base font-semibold text-text">{t("settingsMode.title")}</h2>
-            <div className="w-[68px]" />
-          </header>
-          <div className="flex-1 overflow-hidden">
-            <SettingsChatPanel
-              mode="au"
-              basePath={auPath}
-              fandomPath={fandomPath}
-              placeholder={t("settingsMode.placeholder")}
-              currentChapter={resolvedCurrentChapter}
-              className="h-full"
-              onAfterMutation={async () => {
-                setRefreshKey((current) => current + 1);
-              }}
-            />
-          </div>
-        </div>
-      ) : null}
+      <AuLoreLayout auPath={auPath} />
     </div>
   );
 }

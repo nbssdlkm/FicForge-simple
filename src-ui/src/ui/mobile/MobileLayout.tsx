@@ -169,7 +169,7 @@ export function MobileLayout({
         ) : null}
 
         {activeTab === "settings" ? (
-          <MobileSettingsView auPath={auPath} currentChapter={currentChapter} />
+          <MobileSettingsView auPath={auPath} />
         ) : null}
 
         {activeTab === "manage" ? (
