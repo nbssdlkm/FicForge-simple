@@ -306,22 +306,32 @@ export function TrashPanel({ scope, path, onRestore, refreshToken = 0, disabled 
     <>
       {displayAs === "modal" ? (
         <>
-          <Button
-            tone="neutral"
-            fill="outline"
-            size="sm"
+          {/* Icon-only ghost trigger — fits in view headers next to other
+              utility buttons (ThemeToggle / Settings / Eraser) without
+              stealing list content space. Count badge floats top-right. */}
+          <button
+            type="button"
             onClick={() => setIsExpanded(true)}
             disabled={disabled}
+            aria-label={t("trash.title")}
+            title={t("trash.title")}
+            className="relative inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-muted transition-colors hover:bg-rule-soft hover:text-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-gold-bright disabled:opacity-30 disabled:hover:bg-transparent"
           >
-            <Trash2 size={14} className="mr-1.5" />
-            <span>{t("trash.title")}</span>
-            {entries.length > 0 && (
-              <span className="ml-1.5 font-mono text-[10px] tracking-[0.04em] text-ink-faint">
+            <Trash2 size={14} />
+            {entries.length > 0 && !loading && (
+              <span
+                aria-hidden="true"
+                className="absolute -right-0.5 -top-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-gold px-1 font-mono text-[8px] font-medium text-drawer"
+              >
                 {entries.length}
               </span>
             )}
-            {loading && <Spinner size="sm" className="ml-1.5" />}
-          </Button>
+            {loading && (
+              <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center bg-surface/60">
+                <Spinner size="sm" />
+              </span>
+            )}
+          </button>
 
           <Modal
             isOpen={isExpanded}

@@ -254,7 +254,7 @@ function MobileFandomViewInner({ fandomPath, onNavigate }: MobileFandomViewProps
     <section className="flex h-full flex-col bg-background md:hidden">
       {/* Header */}
       <header className="safe-area-top border-b border-rule bg-surface/85 px-4 py-4 backdrop-blur">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             className="flex items-center gap-1 font-sans text-[11px] font-medium tracking-[0.04em] text-accent"
@@ -263,6 +263,7 @@ function MobileFandomViewInner({ fandomPath, onNavigate }: MobileFandomViewProps
             <ArrowLeft size={14} />
             <span>{t("library.title")}</span>
           </button>
+          <TrashPanel scope="fandom" path={fandomPath} displayAs="modal" />
         </div>
         <h1 className="mt-2 font-display text-xl font-semibold text-text">
           {t("common.scope.fandomTitle", { name: fandomName })}
@@ -325,7 +326,6 @@ function MobileFandomViewInner({ fandomPath, onNavigate }: MobileFandomViewProps
           </div>
         )}
 
-        <TrashPanel scope="fandom" path={fandomPath} displayAs="modal" />
       </div>
 
       {/* Create modal */}

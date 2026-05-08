@@ -608,6 +608,7 @@ export const AuLoreLayout = ({ auPath }: { auPath: string }) => {
                   </>
                 ) : (
                   <>
+                    <TrashPanel scope="au" path={auPath} onRestore={handleTrashRestore} refreshToken={trashRefreshToken} displayAs="modal" />
                     <Button tone="neutral" fill="plain" size="sm" className="px-3" onClick={openImportModal} disabled={isSaving} title={t('common.actions.importFromFandom')}>
                       <Download size={16} />
                     </Button>
@@ -705,9 +706,6 @@ export const AuLoreLayout = ({ auPath }: { auPath: string }) => {
                   );
                 })}
 
-                <div className="flex justify-end">
-                  <TrashPanel scope="au" path={auPath} onRestore={handleTrashRestore} refreshToken={trashRefreshToken} displayAs="modal" />
-                </div>
               </div>
             )}
           </div>

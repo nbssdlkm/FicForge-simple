@@ -34,15 +34,18 @@ export function MobileManageView({
   return (
     <section className="flex h-full flex-col overflow-y-auto bg-background md:hidden">
       <header className="safe-area-top border-b border-rule bg-surface/85 px-4 py-4 backdrop-blur">
-        <div className="mt-2">
-          <SegmentedTabs<ManageSection>
-            items={[
-              { id: "facts", label: t("facts.title"), icon: SlidersHorizontal },
-              { id: "project", label: t("workspace.projectSection"), icon: Trash2 },
-            ]}
-            activeKey={section}
-            onChange={setSection}
-          />
+        <div className="mt-2 flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <SegmentedTabs<ManageSection>
+              items={[
+                { id: "facts", label: t("facts.title"), icon: SlidersHorizontal },
+                { id: "project", label: t("workspace.projectSection"), icon: Trash2 },
+              ]}
+              activeKey={section}
+              onChange={setSection}
+            />
+          </div>
+          <TrashPanel scope="au" path={auPath} displayAs="modal" />
         </div>
       </header>
 
@@ -50,14 +53,7 @@ export function MobileManageView({
         {section === "facts" ? (
           <FactsLayout auPath={auPath} />
         ) : (
-          <div className="space-y-4">
-            <AuSettingsLayout auPath={auPath} />
-            <div className="px-4 pb-28">
-              <div className="overflow-hidden rounded-sm border border-rule bg-surface">
-                <TrashPanel scope="au" path={auPath} displayAs="modal" />
-              </div>
-            </div>
-          </div>
+          <AuSettingsLayout auPath={auPath} />
         )}
       </div>
 
