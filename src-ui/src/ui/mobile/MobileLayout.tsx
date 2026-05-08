@@ -103,19 +103,25 @@ export function MobileLayout({
 
   return (
     <div className="app-height relative flex flex-col overflow-hidden bg-background text-text md:hidden">
-      {/* Global mobile header — hairline rule + parchment backdrop. AU name
-          sits in the middle as the "now-reading" badge; back button returns to
-          the Library (Index of Works). */}
-      <header className="safe-area-top flex h-11 shrink-0 items-center justify-between border-b border-rule bg-surface/85 px-3 backdrop-blur">
-        <button
-          type="button"
-          className="flex items-center gap-1 font-sans text-[11px] font-medium tracking-[0.04em] text-accent"
-          onClick={() => onNavigate("library")}
-        >
-          <ArrowLeft size={14} />
-          <span>{t("library.title")}</span>
-        </button>
-        <span className="truncate px-2 font-display text-sm font-medium text-text/70">{auName}</span>
+      {/* Global mobile header — double-row layout so the AU name (often
+          long: 中文 fandom + 副标题 + 版本号) can take the full width on its
+          own row. Top row: "← Library" link + ThemeToggle (right). Bottom
+          row: AU name (italic display, truncates only if it really has to).
+          ThemeToggle keeps h-11 触摸命中, header height ~52px. */}
+      <header className="safe-area-top flex shrink-0 items-center gap-2 border-b border-rule bg-surface/85 px-3 py-1 backdrop-blur">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <button
+            type="button"
+            className="flex items-center gap-1 self-start font-sans text-[10px] font-medium uppercase tracking-[0.12em] text-accent"
+            onClick={() => onNavigate("library")}
+          >
+            <ArrowLeft size={13} />
+            <span>{t("library.title")}</span>
+          </button>
+          <span className="truncate font-display italic text-[15px] font-medium leading-tight text-text">
+            {auName}
+          </span>
+        </div>
         <ThemeToggle />
       </header>
 
